@@ -42,12 +42,60 @@ wsl --list --verbose
 wsl --set-version Ubuntu-24.04 2
 ```
 
+### If the first-run password step failed
+
+WSL's first run asks for a UNIX username and password. That password step can
+fail — it did on this machine, twice in a row:
+
+```
+Sorry, passwords do not match.
+passwd: Authentication token manipulation error
+passwd: password unchanged
+```
+
+WSL then drops you at a working shell anyway, which makes it easy to miss. The
+account is created and is in the `sudo` group, but its password is **locked**:
+
+```bash
+passwd --status <user>     # a leading "L" means locked
+```
+
+The consequence is that `sudo` prompts for a password that does not exist, so
+every `sudo` command fails. Set one from Windows PowerShell — this prompts you,
+and needs no existing password because it runs as root:
+
+```powershell
+wsl -d Ubuntu-24.04 -u root passwd <your-unix-username>
+```
+
+This is worth fixing even though the setup below works around it. `wsl -u root`
+bypasses the problem for installs, but anything you later run interactively
+that needs `sudo` will keep failing until the password exists.
+
 ### Disk: decide this now, not after downloading 40 GB
 
-WSL stores the distro as an `ext4.vhdx` on `C:`, which currently has about
-**54.6 GB free** against **108.7 GB on `D:`**. The toolchain alone wants ~15 GB,
-and `PRJNA1110039` is ~41.5 GB of reads for one BioProject. `C:` will not hold
-this.
+WSL stores the distro as an `ext4.vhdx` on `C:`, which has about **53 GB free**
+against **109 GB on `D:`**. The toolchain alone wants ~15 GB, and
+`PRJNA1110039` is ~41.5 GB of reads for one BioProject. `C:` will not hold both.
+
+**Do not trust `df` inside WSL.** It reports the vhdx's sparse *maximum*, not
+the space that exists. Measured on this machine:
+
+```
+df -h /          ->  955G available     # the vhdx maximum. Fiction.
+df -h /mnt/c     ->   53G available     # the actual ceiling.
+```
+
+The vhdx grows on demand and is bounded by free space on the Windows drive
+holding it, so a check against `df /` sails past the real limit and discovers it
+part-way through a download. `scripts/setup_wsl.sh` now reports both numbers and
+enforces the smaller one.
+
+The workable split on this machine: keep the conda environment on the Linux
+filesystem, where its hundreds of thousands of small files are fast, and keep
+**read data on `/mnt/d`**. The 9p penalty hurts small-file access, which is why
+the environment should not live there, but sequencing reads and `.pb.gz` trees
+are large sequential files where it matters much less.
 
 Move the distro to `D:` after the first launch (no Administrator needed):
 
@@ -238,4 +286,6 @@ which makes it worth more than a larger set that can only agree. See
 | `matUtils: command not found` | Environment not activated: `conda activate wwabstain-bio` |
 | `matUtils` installed but segfaults | Usually memory. The 2026 trees are ~178 MB compressed and expand to several GB; give WSL more RAM via `.wslconfig`. |
 | Disk full mid-install | The distro is still on `C:`. See Step 1. |
+| `sudo: a password is required`, and no password works | First-run password step failed; the account is locked. `wsl -d <distro> -u root passwd <user>` |
+| `df` shows hundreds of GB free but installs fail | `df /` reports the vhdx maximum, not real space. Check `df /mnt/c`. |
 | Barcode loads but `coherence()` is near 1.0 | Not a bug. Near-duplicate lineage columns mean individually unidentifiable abundances — use `abundance_identifiability()` before reporting per-lineage numbers. |

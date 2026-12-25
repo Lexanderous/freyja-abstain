@@ -48,26 +48,79 @@ case "$ARCH" in
     *) die "unsupported architecture: $ARCH" ;;
 esac
 
-AVAIL_KB="$(df -Pk "$HOME" | awk 'NR==2 {print $4}')"
-AVAIL_GB=$((AVAIL_KB / 1024 / 1024))
-echo "    free space at \$HOME: ${AVAIL_GB} GB"
+# Disk. Under WSL, `df /` reports the sparse ext4.vhdx MAXIMUM (commonly
+# ~1 TB), not the space that actually exists. The vhdx grows on demand and is
+# bounded by free space on the Windows drive that holds it, so trusting `df /`
+# means sailing past the real limit and discovering it mid-download. Measured
+# on this machine: df / said 955 GB available while C: had 53 GB.
+HOME_AVAIL_KB="$(df -Pk "$HOME" | awk 'NR==2 {print $4}')"
+HOME_AVAIL_GB=$((HOME_AVAIL_KB / 1024 / 1024))
+AVAIL_GB="$HOME_AVAIL_GB"
+LIMIT_WHAT="\$HOME"
+
+if grep -qi microsoft /proc/version 2>/dev/null && [ -d /mnt/c ]; then
+    WIN_AVAIL_KB="$(df -Pk /mnt/c 2>/dev/null | awk 'NR==2 {print $4}')"
+    if [ -n "${WIN_AVAIL_KB:-}" ]; then
+        WIN_AVAIL_GB=$((WIN_AVAIL_KB / 1024 / 1024))
+        echo "    df \$HOME reports : ${HOME_AVAIL_GB} GB  (vhdx maximum, not real)"
+        echo "    C: actually has  : ${WIN_AVAIL_GB} GB  (the binding constraint)"
+        if [ "$WIN_AVAIL_GB" -lt "$AVAIL_GB" ]; then
+            AVAIL_GB="$WIN_AVAIL_GB"
+            LIMIT_WHAT="the Windows drive holding the distro"
+        fi
+    fi
+else
+    echo "    free space at \$HOME: ${AVAIL_GB} GB"
+fi
+
+echo "    effective limit  : ${AVAIL_GB} GB (${LIMIT_WHAT})"
 if [ "$AVAIL_GB" -lt 15 ]; then
-    die "need at least ~15 GB free for the toolchain; found ${AVAIL_GB} GB.
+    die "need at least ~15 GB for the toolchain; ${AVAIL_GB} GB available on ${LIMIT_WHAT}.
        Relocate the distro to a bigger drive first (docs/setup.md)."
 elif [ "$AVAIL_GB" -lt 60 ]; then
-    warn "${AVAIL_GB} GB free is enough for the tools but NOT for read data."
-    warn "PRJNA1110039 alone is ~41.5 GB. Plan where reads will live now, not later."
+    warn "${AVAIL_GB} GB is enough for the tools but NOT for read data."
+    warn "PRJNA1110039 alone is ~41.5 GB. Keep reads on a roomier drive and"
+    warn "point the fetch scripts there; do not let them default onto this one."
 fi
 
 # ---------------------------------------------------------------------------
 # 1. Base packages
 # ---------------------------------------------------------------------------
-log "Installing base system packages"
-if command -v apt-get >/dev/null 2>&1; then
+log "Checking base system packages"
+
+MISSING_PKGS=""
+for t in curl git bzip2 gcc; do
+    command -v "$t" >/dev/null 2>&1 || MISSING_PKGS="$MISSING_PKGS $t"
+done
+
+if [ -z "$MISSING_PKGS" ]; then
+    echo "    all present; nothing to install"
+elif [ "${SKIP_APT:-0}" = "1" ]; then
+    warn "missing:$MISSING_PKGS -- SKIP_APT=1, continuing anyway"
+elif [ "$(id -u)" = "0" ]; then
+    echo "    running as root; installing:$MISSING_PKGS"
+    apt-get update -qq
+    apt-get install -y -qq curl ca-certificates bzip2 git build-essential
+elif sudo -n true 2>/dev/null; then
+    echo "    installing via passwordless sudo:$MISSING_PKGS"
     sudo apt-get update -qq
     sudo apt-get install -y -qq curl ca-certificates bzip2 git build-essential
 else
-    warn "no apt-get; install curl, git and a C toolchain yourself"
+    # A fresh WSL distro whose first-run password step failed leaves the account
+    # with a locked password, so sudo prompts and cannot succeed. Say so plainly
+    # instead of hanging on a prompt that will never be answered.
+    warn "missing:$MISSING_PKGS"
+    warn "and sudo needs a password this shell cannot supply."
+    warn ""
+    warn "If your account password was never set (WSL first-run can fail at that"
+    warn "step), set it from Windows PowerShell -- this will prompt you:"
+    warn "    wsl -d <distro> -u root passwd $(whoami)"
+    warn ""
+    warn "Or install the packages as root, then re-run this script:"
+    warn "    wsl -d <distro> -u root apt-get install -y curl ca-certificates bzip2 git build-essential"
+    warn ""
+    warn "Or set SKIP_APT=1 to continue without them (Miniforge may still work)."
+    die "cannot install base packages"
 fi
 
 # ---------------------------------------------------------------------------
