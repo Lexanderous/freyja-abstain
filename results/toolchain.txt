@@ -1,0 +1,60 @@
+Verified bioinformatics toolchain
+=================================
+
+Recorded 2026-12-26 after scripts/setup_wsl.sh completed with rc=0 on a
+fresh install. Every tool below was INVOKED, not merely installed: a conda
+package can resolve, install, and still fail to run from a missing shared
+library or a glibc mismatch, so the setup script treats "installed" and
+"works" as separate claims and this file records the second.
+
+Host
+----
+Windows 11 Home Single Language 10.0.26300
+WSL version          3.0.5.0
+WSL kernel           6.18.58.1-microsoft-standard-WSL2
+Distro               Ubuntu 24.04.5 LTS
+CPUs visible to WSL  16
+RAM visible to WSL   7 GB
+
+Toolchain
+---------
+freyja               2.0.8
+usher                0.6.6
+matUtils             responds (reports "No command selected" without a
+                     subcommand, which is its normal behaviour)
+ivar                 1.4.4
+samtools             1.24  (htslib 1.24)
+minimap2             2.31-r1302
+fasterq-dump         3.4.1   (sra-tools)
+python               3.12.15
+
+freyja 2.0.8 matches the version whose source was read during research, so
+the barcode-build behaviour documented in docs/research/freyja_tooling.md
+applies to this install rather than to a different release.
+
+Freyja's bundled data directory
+-------------------------------
+/home/<user>/miniforge3/envs/wwabstain-bio/lib/python3.12/site-packages/freyja/data
+
+Contains ARTIC_V4-1.bed, NC_045512_Hu-1.fasta (+ .fai, .mmi), the GFF, and
+example outputs. Note that the only primer BED shipped is ARTIC V4.1.
+PRJNA1110039 uses ARTIC V5.3.2, which is neither bundled here nor covered by
+ampseer's supported set -- see docs/setup.md.
+
+Package tests
+-------------
+40 passed under Python 3.12.15 in this environment.
+
+Known non-fatal warnings
+------------------------
+libmamba reported, repeatedly:
+    Shard package record for 'grpcio' is missing both md5 and sha256
+    Shard package record for 'libgrpc' is missing both md5 and sha256
+This is upstream conda-forge shard metadata, not a property of this
+environment, and neither package is a direct dependency here.
+
+Reproducing
+-----------
+    bash scripts/setup_wsl.sh
+Then verify against this file. A version drift here is a reason to re-check
+any result produced before the drift, not something to silently accept.

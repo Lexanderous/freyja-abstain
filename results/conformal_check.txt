@@ -4,19 +4,19 @@ Clean samples only; calibration and test use independent seeds.
 scorer                : orphan
 repetitions           : 12  (calibration 300, test 150)
 clean samples total   : 1800
-false abstentions     : 199
-realised rate         : 0.1106
-95% Wilson interval   : [0.0969, 0.1259]
+false abstentions     : 171
+realised rate         : 0.0950
+95% Wilson interval   : [0.0823, 0.1094]
 conformal target      : <= 0.1
 verdict               : indistinguishable from target at this sample size
-per-repetition rates  : 0.100, 0.087, 0.167, 0.087, 0.093, 0.100, 0.133, 0.107, 0.140, 0.093, 0.100, 0.120
+per-repetition rates  : 0.113, 0.073, 0.133, 0.100, 0.080, 0.073, 0.080, 0.100, 0.087, 0.140, 0.080, 0.080
 
 scorer                : learned
 repetitions           : 12  (calibration 300, test 150)
 clean samples total   : 1800
-false abstentions     : 197
-realised rate         : 0.1094
-95% Wilson interval   : [0.0958, 0.1247]
+false abstentions     : 3
+realised rate         : 0.0017
+95% Wilson interval   : [0.0006, 0.0049]
 conformal target      : <= 0.1
-verdict               : indistinguishable from target at this sample size
-per-repetition rates  : 0.100, 0.060, 0.173, 0.127, 0.113, 0.040, 0.160, 0.153, 0.087, 0.120, 0.093, 0.087
+verdict               : WITHIN target
+per-repetition rates  : 0.000, 0.007, 0.000, 0.000, 0.000, 0.007, 0.000, 0.007, 0.000, 0.000, 0.000, 0.000

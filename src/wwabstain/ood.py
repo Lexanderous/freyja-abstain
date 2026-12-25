@@ -186,7 +186,60 @@ class LearnedScorer:
             if isinstance(features, dict)
             else np.asarray(features, dtype=float)
         )
-        return float(self.model.predict_proba(vec.reshape(1, -1))[0, 1])
+        return self._raw(vec.reshape(1, -1))[0]
+
+    @staticmethod
+    def _sigmoid(z: np.ndarray) -> np.ndarray:
+        return 1.0 / (1.0 + np.exp(-z))
+
+    def _raw(self, X: np.ndarray) -> np.ndarray:
+        """Score on the decision-function (logit) scale, not the probability.
+
+        MEASURED, and not what was first assumed. On the calibrated simulator
+        all 100 clean calibration samples receive an identical score. The first
+        guess was that ``predict_proba`` underflowed to exactly 0.0; switching
+        to the logit scale disproved it, because the scores are still identical,
+        merely at -11.282 instead of 0.0.
+
+        The real cause is that the task became separable once the barcode was
+        made realistic, and a depth-3 boosted ensemble on a separable problem
+        routes every clean sample to the same terminal leaf. The model is
+        *constant* on clean data, so no monotone rescaling can recover a
+        ranking that is not there.
+
+        This matters because it quietly destroys the conformal layer. With all
+        calibration scores tied, a clean sample at that same value gets
+        ``p = (1 + 100) / 101 = 1.0`` and never abstains, while anything else
+        gets ``p ~ 0.0099`` and always does. The procedure degenerates into a
+        hard threshold, ``alpha`` stops having any effect, and the measured
+        false-abstention rate collapses to 0.0017 against a 0.1 budget: valid,
+        but vacuous, and spending ~2% of the error budget it was given.
+
+        The logit scale is kept because it is still the right choice -- it
+        avoids a real underflow risk and costs nothing -- but it is NOT a fix
+        for the tie problem. For a conformal score that actually grades, use
+        :class:`ExcessScorer`, whose statistic is continuous by construction;
+        its realised rate is 0.0950 against the same 0.1 target.
+        """
+        if hasattr(self.model, "decision_function"):
+            return np.asarray(
+                self.model.decision_function(X), dtype=float
+            ).ravel()
+        return np.asarray(
+            self.model.predict_proba(X)[:, 1], dtype=float
+        ).ravel()
+
+    def probability(self, features: dict[str, float] | np.ndarray) -> float:
+        """The calibrated-looking probability, for display only.
+
+        Never use this for the conformal layer: see :meth:`_raw`.
+        """
+        vec = (
+            feature_vector(features)
+            if isinstance(features, dict)
+            else np.asarray(features, dtype=float)
+        )
+        return float(self._sigmoid(self._raw(vec.reshape(1, -1)))[0])
 
     def score_batch(self, rows) -> np.ndarray:
         X = np.array(
@@ -196,7 +249,10 @@ class LearnedScorer:
             ],
             dtype=float,
         )
-        return self.model.predict_proba(X)[:, 1]
+        # Must use the same scale as score(); a batch path on the probability
+        # scale and a single-sample path on the logit scale would silently
+        # disagree, and the conformal calibration set is built in batch.
+        return self._raw(X)
 
     def importances(
         self, X: np.ndarray, y: np.ndarray, n_repeats: int = 10

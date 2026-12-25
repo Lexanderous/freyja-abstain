@@ -159,15 +159,34 @@ deployment data are not.
 
 Measured over 12 repetitions, 1,800 clean samples, alpha = 0.10:
 
-| Scorer | Realised rate | 95% Wilson interval |
-|---|---|---|
-| Untrained | 0.1106 | [0.0969, 0.1259] |
-| Learned | 0.1094 | [0.0958, 0.1247] |
+| Scorer | Realised rate | 95% Wilson interval | |
+|---|---|---|---|
+| Untrained (orphan) | 0.0950 | [0.0823, 0.1094] | on target |
+| Learned | 0.0017 | [0.0006, 0.0049] | **valid but vacuous** |
 
-Both straddle the target. Note the spread *between* repetitions (0.040 to
-0.173): the guarantee is marginal over calibration draws, not conditional on
-one. With 300 calibration points a single deployment can sit well off alpha,
-which belongs in the paper rather than in a footnote.
+The untrained scorer sits on target. The learned one spends 2% of the error
+budget it was given, and the reason is a failure worth stating plainly.
+
+**A conformal score must vary within the clean class.** All 100 clean
+calibration samples receive an *identical* learned score. The first diagnosis
+was that `predict_proba` underflowed to 0.0; moving to the decision-function
+scale disproved it, because the scores stayed identical at -11.282. The actual
+cause is that the task became separable once the barcode was realistic, and a
+depth-3 boosted ensemble on a separable problem routes every clean sample to
+one leaf.
+
+With all calibration scores tied, a clean sample at that value gets
+`p = (1 + 100)/101 = 1.0` and never abstains, while anything else gets
+`p ~ 0.0099` and always does. Conformal abstention silently degenerates into a
+hard threshold and `alpha` stops doing anything. Nothing fails: the guarantee
+still holds, it simply stops meaning anything. `ExcessScorer` is continuous by
+construction and is the one to use; `test_excess_scorer_gives_a_graded_calibration_set`
+pins that property.
+
+Note also the spread *between* repetitions for the untrained scorer (0.073 to
+0.140): the guarantee is marginal over calibration draws, not conditional on
+one. With 300 calibration points a single deployment can sit off alpha, which
+belongs in the paper rather than in a footnote.
 
 **The guarantee holds within a regime.** A new sewershed, primer scheme or
 platform breaks exchangeability, so `ConformalAbstainer` keeps calibration sets
@@ -176,73 +195,90 @@ borrowing the wrong reference distribution.
 
 ---
 
-## The simulator does not resemble a real barcode
+## Calibrating the simulator against a real barcode
 
-Measured 2026-12-26 against a real UShER barcode built from the dated
-2022-06-01 snapshot (3,812 mutations x 1,487 lineages). Reproduce with:
+The simulator was rebuilt on 2026-12-26 after a real UShER barcode (dated
+2022-06-01, 3,812 mutations x 1,487 lineages) showed it was not generating
+anything like one. Reproduce with:
 
 ```bash
 python scripts/compare_real_vs_synthetic.py --barcode data/barcodes/2022-06-01/usher_barcodes.csv
 ```
 
-| | real UShER | `synthetic_barcode()` |
-|---|---|---|
-| mutations per lineage | 21.7 | 1,347.2 |
-| density | 0.0057 | 0.3534 (**62x denser**) |
-| median pairwise coherence | 0.2578 | 0.9914 |
-| max pairwise coherence | 0.9927 | 0.9993 |
-| lineages with a >=0.99 twin | 2.2% | 100% |
+| | real UShER | **new** | old |
+|---|---|---|---|
+| mutations per lineage | 21.7 | **24.2** | 1,347 |
+| density | 0.0057 | **0.0063** | 0.3534 |
+| sites private to one lineage | 62.4% | **64.4%** | 0% |
+| median pairwise coherence | 0.2578 | **0.1936** | 0.9914 |
+| max pairwise coherence | 0.9927 | **0.9948** | 0.9993 |
+| lineages with a >=0.99 twin | 2.2% | **1.3%** | 100% |
+| lineages that are a strict subset | 15.1% | **11.8%** | — |
 
-Comparing only the maxima would suggest the two are equally hard — both sit
-near 0.99. That is an artefact of taking an extreme over ~10^6 pairs. The
-distributions are not the same shape:
+**What was wrong.** The root was seeded with `shared_fraction` (0.35) of *all*
+mutations and every descendant inherited them, pinning density near 0.35 at
+every size and making essentially every lineage a near-duplicate of every
+other. A real root carries no mutations.
 
-- **Real**: mostly well separated, with a thin, hard tail. The worst pairs are
-  phylogenetic parent/child differing by exactly one mutation — `BA.4`/`BA.4.1`
-  (68 and 69 mutations, 68 shared), `BA.2.40`/`BA.2.40.1`, `BA.2.9`/`BA.2.9.2`.
-- **Synthetic**: uniformly degenerate. Essentially every lineage is a
-  near-duplicate of every other, at every scale tested from 30x250 upward.
+**What fixed it.** Sites are split into a private pool (62%, matching the
+measurement) and a shared pool spread along tree edges; private sites are
+assigned explicitly rather than left to emerge, which an intermediate revision
+showed does not work (17% private against a real 62%). Exact duplicate columns
+are broken, since two lineages with identical barcodes are indistinguishable
+even in principle. Saltation events reproduce the bimodality Omicron created,
+and deliberate twins are placed on the *deepest* lineage — a twin on a
+20-mutation parent reaches only 20/sqrt(20·21) = 0.976, whereas `BA.4`/`BA.4.1`
+at 68 and 69 mutations reach 0.9927.
 
-So the synthetic problem is not a harder version of the real one, it is a
-**different** problem, and numbers measured on it cannot be assumed to transfer
-in either direction. Abundance estimation is pessimised, since real lineages
-are mostly distinguishable and synthetic ones are not. Novelty detection may be
-flattered *or* harmed and the sign is not knowable from this measure alone: a
-dense dictionary can explain almost any mutation pattern as some combination of
-lineages, which should make unexplained signal harder to see, but the novel
-profiles were generated by perturbing that same dense structure, so the two
-effects are confounded.
+**What still does not match, and will not be tuned away.** The per-lineage
+distribution is too tight: real p25/p50/p90 is 9/14/55 against 15/21/38 here,
+because the real bimodality is sharper than two saltations produce. Median
+coherence runs low (0.194 against 0.258).
 
-**Consequence for the numbers below: treat them as evidence that the machinery
-runs end to end and that the conformal guarantee holds, not as estimates of
-real-world performance.** Before any further selective-prediction claim,
-`synthetic_barcode()` needs to match real sparsity (~20 mutations per lineage,
-independent of `n_mutations`) and reproduce the real failure mode — a child
-lineage adding one mutation to its parent — instead of uniform near-duplication.
-
-This was found by building a real barcode and comparing, which is the only
-reason it is a known limitation rather than an unexamined assumption underneath
-a write-up.
+**A limit no parameter fixes.** Density is approximately
+`median_depth / n_lineages`. Real data reaches 0.0057 with 1,487 lineages at
+median depth ~5.5; a 40-lineage barcode at realistic depth sits near 0.13 and
+*cannot* be made as sparse without being implausibly shallow. Scale-free
+structure is matched at any size; density is not, below a few hundred lineages.
+Use a real barcode via `read_barcode()` for anything being reported.
 
 ## Headline numbers from the demo (simulated, 40 lineages, 320 sites)
 
+Re-measured 2026-12-26 on the calibrated simulator. The previous column is
+kept because the change is the point.
+
 ```
-novelty AUROC                  : 0.908
-detection rate (novel present) : 0.820
-RRMSE, all samples             : 0.172
-RRMSE, reported samples only   : 0.067
-error reduction from abstaining: +0.106
+                                  calibrated   old (dense)
+novelty AUROC                  :       0.985         0.908
+detection rate (novel present) :       0.969         0.820
+RRMSE, all samples             :       0.146         0.172
+RRMSE, reported samples only   :       0.036         0.067
+error reduction from abstaining:      +0.110        +0.106
+limit of detection, 1-2% band  :        0.70          0.33
+limit of detection, 2-5% band  :        1.00          0.57
 ```
 
 `risk_reduction` is the number that decides whether the method is useful. A
 high AUROC with no risk reduction means the detector is flagging the wrong
 samples, and the demo warns loudly if that happens.
 
-**The untrained scorer beat the learned one** (AUROC 0.979 vs 0.965). If that
-holds up, report the statistic as the method. A one-line statistic that works
-is a better result than a model that merely matches it.
+**Making the barcode realistic made the problem easier, not harder.** That is
+the expected direction: a sparse dictionary cannot absorb arbitrary signal into
+some combination of lineages, so unexplained mutations stand out. It also means
+the old numbers were not merely noisy but measuring a different problem.
 
----
+**A conclusion that reversed.** The old simulator showed the untrained scorer
+beating the learned one (0.979 vs 0.965), and this README recommended reporting
+the statistic as the method. On the calibrated simulator it is the other way
+round (orphan 0.849, learned 1.000). The earlier recommendation was an artefact
+of the broken barcode.
+
+**Do not read AUROC 1.000 as success.** Perfect separation means the benchmark
+has stopped discriminating between methods, and the permutation importances say
+the same thing — `max_excess_zscore` carries +0.512 and every other feature
+exactly 0.000. The simulator has swung from unrealistically hard to probably
+too easy, and the honest next step is harder simulated conditions, not a
+victory lap.
 
 ## Three things to verify in week 1
 

@@ -427,3 +427,72 @@ def test_detection_improves_with_novel_abundance():
         trained, bc, bands=((0.01, 0.02), (0.20, 0.40)), n_per_band=40
     )
     assert curve[-1]["detection_rate"] >= curve[0]["detection_rate"]
+
+
+# ---------------------------------------------------------------------------
+# Regression guards for the simulator rewrite and the conformal score
+# ---------------------------------------------------------------------------
+
+
+def test_synthetic_barcode_is_sparse_like_a_real_one():
+    """The previous generator seeded the root with 35% of all mutations, so
+    every lineage inherited them and density sat near 0.35 at every size --
+    62x the 0.0057 measured on UShER 2022-06-01. Density here is about
+    ``depth / n_lineages``, so a small barcode cannot reach real sparsity;
+    what it must not do is return to being a third full."""
+    bc = synthetic_barcode(n_lineages=400, n_mutations=1200, rng=0)
+    density = float(bc.matrix.mean())
+    assert density < 0.05, f"barcode is too dense ({density:.4f})"
+
+    per_lineage = bc.matrix.sum(axis=0)
+    assert per_lineage.mean() < 0.25 * bc.matrix.shape[0]
+
+
+def test_synthetic_barcode_is_mostly_private_sites():
+    """Measured on the real barcode: 62.4% of sites appear in exactly one
+    lineage. Leaving that to emerge from a branching process does not work --
+    an earlier revision produced 17% -- so it is modelled explicitly."""
+    bc = synthetic_barcode(n_lineages=400, n_mutations=1200, rng=1)
+    per_mutation = bc.matrix.sum(axis=1)
+    private = float((per_mutation == 1).mean())
+    assert 0.35 < private < 0.90, f"private-site fraction {private:.1%} is unrealistic"
+    # No all-zero rows: every site in a real barcode defines somebody.
+    assert int((per_mutation == 0).sum()) == 0
+
+
+def test_synthetic_barcode_has_no_exactly_duplicated_lineages():
+    """Two lineages with identical columns are indistinguishable even in
+    principle, and UShER emits no such pair. An earlier revision produced
+    coherence of exactly 1.0, which is that bug."""
+    bc = synthetic_barcode(n_lineages=300, n_mutations=900, rng=2)
+    cols = {tuple(bc.matrix[:, j].tolist()) for j in range(bc.matrix.shape[1])}
+    assert len(cols) == bc.matrix.shape[1]
+
+
+def test_excess_scorer_gives_a_graded_calibration_set():
+    """A conformal score must vary *within* the clean class.
+
+    The learned scorer does not, in this regime: a depth-3 boosted ensemble on
+    a now-separable task routes every clean sample to one leaf, so all 100
+    calibration scores are identical. That silently reduces conformal
+    abstention to a hard threshold, makes alpha inert, and drops the realised
+    false-abstention rate to 0.0017 against a 0.1 budget.
+
+    ExcessScorer's statistic is continuous by construction. This test pins
+    that property, because losing it would not fail any other test -- the
+    guarantee still *holds*, it just stops meaning anything.
+    """
+    bc = synthetic_barcode(n_lineages=40, n_mutations=320, rng=0)
+    trained = train_abstainer(
+        bc, n_train=80, n_calibration=60, seed=0, use_learned=False
+    )
+    abstainer = trained["abstainer"]
+
+    for regime, cal in abstainer.calibration_.items():
+        cal = np.asarray(cal, dtype=float)
+        assert len(cal) > 0
+        n_unique = len(np.unique(cal))
+        assert n_unique > 1, (
+            f"regime {regime!r} has a constant calibration score "
+            f"({cal[0]:.4f}); conformal calibration is vacuous"
+        )

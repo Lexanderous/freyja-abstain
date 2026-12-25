@@ -353,20 +353,81 @@ def synthetic_barcode(
     n_lineages: int = 40,
     n_mutations: int = 300,
     genome_length: int = 29903,
-    shared_fraction: float = 0.35,
-    tree_depth: int = 4,
+    mean_new_per_edge: float | None = None,
+    private_fraction: float = 0.62,
+    extend_tip_prob: float = 0.30,
+    burst_prob: float = 0.02,
+    burst_scale: float = 7.0,
+    n_saltations: int = 2,
+    saltation_size: tuple[int, int] = (30, 46),
+    reversion_prob: float = 0.06,
+    homoplasy_prob: float = 0.03,
+    twin_prob: float = 0.012,
     rng: np.random.Generator | int | None = None,
 ) -> Barcode:
-    """A toy barcode with phylogenetic structure, for tests and development.
+    """A toy barcode whose structure is calibrated against a real one.
 
-    Real barcodes are not random: lineages inherit most mutations from a
-    parent, so columns are highly correlated and coherence is close to one.
-    This generator builds a small tree and accumulates mutations down it, so
-    that development and tests face a realistically hard dictionary rather than
-    an easy random one. It is **not** a substitute for a real barcode built
-    from a dated phylogeny.
+    Calibration target
+    ------------------
+    Measured from UShER ``public-2022-06-01`` (3,812 mutations x 1,487
+    lineages), via ``scripts/compare_real_vs_synthetic.py``:
+
+    =========================================  ==========
+    mutations per lineage (mean / median)       21.7 / 14
+    density                                     0.0057
+    sites private to exactly one lineage        62.4%
+    sites present in >50% of lineages           4
+    lineages that are a strict subset of another 15.1%
+    ... of those, differing by exactly 1 mutation 61
+    median pairwise coherence                   0.2578
+    =========================================  ==========
+
+    What the previous generator got wrong
+    -------------------------------------
+    It seeded the root with ``shared_fraction`` (0.35) of **all** mutations and
+    every descendant inherited them, which pinned density near 0.35 at every
+    size — 62x the real 0.0057 — and made essentially every lineage a
+    near-duplicate of every other (median coherence 0.99 against a real 0.26).
+    A real root carries *no* mutations; lineages accumulate roughly 20 along a
+    path, and most sites are private to a single lineage.
+
+    An honest limit on what any small barcode can do
+    ------------------------------------------------
+    Density here is approximately ``median_depth / n_lineages``: a lineage
+    carries about ``mean_new_per_edge * depth`` of the ``n_lineages *
+    mean_new_per_edge`` sites in play. Real data reaches 0.0057 by having 1,487
+    lineages at median depth ~5.5. A 40-lineage barcode at the same depth sits
+    near 0.125 and **cannot** be made as sparse as a real one without making it
+    implausibly shallow. So:
+
+    * **Scale-free structure is matched** — private-site fraction, subset
+      nesting, one-mutation parent/child twins, the shape of the coherence
+      distribution.
+    * **Density is not, at small sizes**, and no parameter choice fixes that.
+      Ask for a few hundred lineages when density matters, or use a real
+      barcode via :func:`wwabstain.io.read_barcode`, which is now the
+      better option for anything being reported.
+
+    Parameters
+    ----------
+    mean_new_per_edge:
+        New mutations introduced on each tree edge. Defaults to
+        ``n_mutations / n_lineages`` so the site pool is consumed about once,
+        mirroring the real 3812/1487 = 2.56.
+    extend_tip_prob:
+        Probability a new lineage descends from the most recent node rather
+        than a node drawn from the whole tree. Higher values produce longer
+        unbranched chains, which is what creates parent/child pairs.
+    twin_prob:
+        Probability of deliberately emitting a child that adds exactly one
+        mutation to its parent. This reproduces the real hard tail
+        (``BA.4``/``BA.4.1``: 68 and 69 mutations, 68 shared) rather than
+        leaving it to chance.
     """
     rng = np.random.default_rng(rng)
+    if n_lineages < 1 or n_mutations < 1:
+        raise ValueError("n_lineages and n_mutations must both be >= 1")
+
     positions = np.sort(
         rng.choice(np.arange(1, genome_length), size=n_mutations, replace=False)
     )
@@ -376,29 +437,141 @@ def synthetic_barcode(
         ref, alt = rng.choice(bases, size=2, replace=False)
         muts.append(f"{ref}{pos}{alt}")
 
-    n_shared = int(n_mutations * shared_fraction)
-    root = np.zeros(n_mutations, dtype=float)
-    root[rng.choice(n_mutations, size=n_shared, replace=False)] = 1.0
+    # The site pool splits in two, because the real barcode does. Measured on
+    # UShER 2022-06-01: 2,377 of 3,812 sites (62.4%) appear in exactly ONE
+    # lineage, while the remaining 1,435 shared sites appear in ~21 lineages
+    # each. Leaving the private fraction to emerge by chance from a branching
+    # process does not reproduce it -- an earlier revision of this function
+    # produced 17% private against a real 62%.
+    n_private = int(round(private_fraction * n_mutations))
+    n_private = min(max(n_private, 0), n_mutations - 1) if n_mutations > 1 else 0
+    shared_pool = list(rng.permutation(n_mutations))
+    private_pool = shared_pool[:n_private]
+    shared_pool = shared_pool[n_private:]
 
-    columns = []
-    frontier = [root]
-    while len(columns) < n_lineages:
-        parent = frontier[rng.integers(len(frontier))]
-        child = parent.copy()
-        n_new = int(rng.integers(2, 8))
-        candidates = np.flatnonzero(child == 0)
-        if len(candidates) >= n_new:
-            child[rng.choice(candidates, size=n_new, replace=False)] = 1.0
-        # Occasional reversion, which real lineages do show.
-        if rng.random() < 0.3:
-            present = np.flatnonzero(child > 0)
-            if len(present):
-                child[rng.choice(present)] = 0.0
+    if mean_new_per_edge is None:
+        # 1.55x the naive shared-pool share: the sweep in the module notes
+        # shows this reproduces the real mean of 21.7 mutations per lineage.
+        mean_new_per_edge = max(0.5, 1.55 * len(shared_pool) / max(n_lineages, 1))
+
+    shared_at = 0
+
+    def take_shared(k: int) -> list[int]:
+        nonlocal shared_at
+        k = max(0, int(k))
+        got = shared_pool[shared_at:shared_at + k]
+        shared_at += len(got)
+        if len(got) < k and shared_pool:
+            # Pool exhausted. Reusing a site is homoplasy, which real barcodes
+            # do show, so degrade rather than fail.
+            extra = rng.choice(shared_pool, size=k - len(got), replace=True)
+            got = list(got) + [int(v) for v in extra]
+        return [int(v) for v in got]
+
+    root: set[int] = set()
+    nodes: list[set[int]] = [root]
+    columns: list[set[int]] = []
+    twin_idx: set[int] = set()
+
+    # Saltation points. The real barcode is bimodal in mutations per lineage
+    # (p25 = 9, p50 = 14, p90 = 55, max = 76) because Omicron arrived as a
+    # single large jump and everything descended from it inherited ~50
+    # mutations at once. A pure incremental branching process cannot produce
+    # that shape, and without the deep clade there is nowhere for a >= 0.99
+    # twin to live: a twin on a 20-mutation parent reaches only
+    # 20 / sqrt(20 * 21) = 0.976, whereas BA.4 / BA.4.1 at 68 and 69 mutations
+    # reach 0.9927.
+    salt_at = set()
+    if n_saltations > 0 and n_lineages > 10:
+        salt_at = {
+            int(n_lineages * f)
+            for f in np.linspace(0.12, 0.45, num=max(1, n_saltations))
+        }
+
+    for step in range(n_lineages):
+        if len(nodes) > 1 and rng.random() < extend_tip_prob:
+            parent = nodes[-1]
+        else:
+            parent = nodes[int(rng.integers(len(nodes)))]
+
+        if step in salt_at:
+            lo, hi = saltation_size
+            jump = int(rng.integers(lo, max(lo + 1, hi)))
+            child = set(parent) | set(take_shared(jump))
+            columns.append(child)
+            nodes.append(child)
+            continue
+
+        # Twins must sit on a DEEP lineage to reach real coherence, so the
+        # parent is the largest node seen so far rather than an arbitrary one.
+        if rng.random() < twin_prob and len(nodes) > 1:
+            deepest = max(nodes, key=len)
+            if deepest:
+                child = set(deepest) | set(take_shared(1))
+                twin_idx.add(len(columns))
+                columns.append(child)
+                nodes.append(child)
+                continue
+
+        if True:
+            k = rng.poisson(mean_new_per_edge)
+            if rng.random() < burst_prob:
+                k = int(k + rng.poisson(max(mean_new_per_edge, 1.0) * burst_scale))
+            child = set(parent) | set(take_shared(max(1, int(k))))
+            if rng.random() < reversion_prob and child:
+                child.discard(int(rng.choice(sorted(child))))
+
         columns.append(child)
-        if len(frontier) < tree_depth * 4:
-            frontier.append(child)
+        nodes.append(child)
 
-    matrix = np.stack(columns[:n_lineages], axis=1)
+    # Private sites, spread over lineages. This is what pushes most pairwise
+    # coherences down and keeps parent/child pairs off exactly 1.0.
+    if private_pool and columns:
+        # Deliberate twins are excluded: handing them a private site is exactly
+        # what stops them being twins, and the real barcode's hard tail is made
+        # of parent/child pairs that differ by a single mutation and nothing
+        # else (BA.4/BA.4.1, 68 and 69 mutations, 68 shared).
+        eligible = [j for j in range(len(columns)) if j not in twin_idx]
+        if not eligible:
+            eligible = list(range(len(columns)))
+        owners = rng.choice(eligible, size=len(private_pool), replace=True)
+        for idx, owner in zip(private_pool, owners):
+            columns[int(owner)].add(int(idx))
+
+    # Any site still unused becomes private too: a real barcode has no
+    # all-zero rows, since every site in it defines somebody.
+    used = set().union(*columns) if columns else set()
+    leftover_targets = [j for j in range(len(columns)) if j not in twin_idx] or list(
+        range(len(columns))
+    )
+    for idx in range(n_mutations):
+        if idx not in used and columns:
+            columns[int(rng.choice(leftover_targets))].add(idx)
+
+    # Exact duplicate columns are an artefact, not a feature: two lineages with
+    # identical barcodes are indistinguishable even in principle, and UShER
+    # emits no such pair. Break ties by moving a private site onto the
+    # duplicate, or by minting one if the pool is spent.
+    seen: dict[frozenset, int] = {}
+    for j, col in enumerate(columns):
+        key = frozenset(col)
+        if key not in seen:
+            seen[key] = j
+            continue
+        donor = [i for i in range(n_mutations) if i not in col]
+        # (a duplicate is broken on whichever column is later; twins are
+        #  near-duplicates, never exact ones, so this does not undo them)
+        if donor:
+            col.add(int(rng.choice(donor)))
+        elif col:
+            col.discard(int(rng.choice(sorted(col))))
+        seen[frozenset(col)] = j
+
+    matrix = np.zeros((n_mutations, n_lineages), dtype=float)
+    for j, col in enumerate(columns):
+        for i in col:
+            matrix[i, j] = 1.0
+
     lineages = [f"SIM.{i}" for i in range(n_lineages)]
     return Barcode(
         matrix=matrix,
