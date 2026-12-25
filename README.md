@@ -348,8 +348,12 @@ rate for the same model was 0.789.
 
 ## The site
 
+**https://lexanderous.github.io/freyja-abstain/**
+
 `site/` is a static, dependency-free page covering the method, the benchmark,
-the leak and the audit, with every chart drawn from measured data.
+the leak and the audit, with every chart drawn from measured data. It is
+published from `site/` by `.github/workflows/pages.yml`, which refuses to
+deploy if either JSON data file is missing or unparseable.
 
 ```bash
 PYTHONPATH=src python scripts/export_site_data.py   # regenerate site/data/
