@@ -18,6 +18,8 @@ import datetime as _dt
 from dataclasses import dataclass, replace
 from typing import Iterable, Sequence
 
+import hashlib as _hashlib
+
 import numpy as np
 
 
@@ -81,6 +83,31 @@ class Barcode:
     @property
     def n_mutations(self) -> int:
         return self.matrix.shape[0]
+
+    @property
+    def fingerprint(self) -> str:
+        """A short, stable id for this exact reference.
+
+        Used to key conformal calibration. A calibration set is only valid for
+        the barcode it was measured on: reusing one across a barcode change
+        breaks the guarantee silently, and the damage scales with the size of
+        the change. Measured at alpha = 0.10, with the scorer held fixed and
+        only the evaluation barcode swapped (5 seeds each):
+
+            calibrated on 40 lineages, applied to  40 ->  0.094   on target
+            calibrated on 40 lineages, applied to 150 ->  0.196   2x budget
+            calibrated on 40 lineages, applied to 300 ->  0.288   3x budget
+
+        The scorer itself transfers (AUROC 0.886 -> 0.864-0.896 across unseen
+        barcodes), so this is specifically the threshold, not the features.
+        That matters operationally: the real barcode is rebuilt whenever the
+        phylogeny is updated, and every rebuild invalidates calibration.
+        """
+        h = _hashlib.sha256()
+        h.update(repr(tuple(self.lineages)).encode("utf-8"))
+        h.update(repr(tuple(self.mutations)).encode("utf-8"))
+        h.update(str(self.as_of).encode("utf-8"))
+        return h.hexdigest()[:12]
 
     @property
     def n_lineages(self) -> int:

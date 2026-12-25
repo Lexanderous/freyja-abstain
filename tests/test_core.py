@@ -16,6 +16,7 @@ from wwabstain import (
     ConformalAbstainer,
     MixtureSimulator,
     OrphanScorer,
+    FEATURE_NAMES,
     auroc,
     deconvolve_lad,
     deconvolve_nnls,
@@ -536,3 +537,79 @@ def test_excess_scorer_gives_a_graded_calibration_set():
             f"regime {regime!r} has a constant calibration score "
             f"({cal[0]:.4f}); conformal calibration is vacuous"
         )
+
+
+# ---------------------------------------------------------------------------
+# Leak audit, 2026-12-26
+# ---------------------------------------------------------------------------
+
+
+def test_no_feature_separates_the_classes_at_zero_abundance():
+    """The null every feature must pass.
+
+    Give the novel lineage an abundance of ~0: the label is still 1, the
+    reference still loses its column, the perturbation still happens, but the
+    lineage contributes no reads. The classes are then exchangeable, so any
+    feature that separates them is reading the experimental setup rather than
+    the sample.
+
+    This is the test that would have caught the reference-column leak, where
+    orphan_combined_log10p was structurally 0 for every clean sample and
+    non-zero for novel ones regardless of abundance. The band is deliberately
+    generous -- a real leak of that kind shows up near AUROC 0.9, not 0.55 --
+    so this does not go off on Monte Carlo noise.
+    """
+    bc = synthetic_barcode(n_lineages=30, n_mutations=240, rng=0)
+    sim = MixtureSimulator(bc, platform="ont", rng=31)
+    mixes = sim.batch(
+        300, novel_prob=0.5, novel=1, novel_fraction=(1e-9, 1e-9),
+        mean_depth=150.0, depth_sigma=0.9, perturb_novel=1,
+    )
+    _, y, feats_list, _ = fit_from_mixtures(mixes)
+    y = np.asarray(y, dtype=int)
+    assert y.sum() > 50 and (1 - y).sum() > 50, "need both classes"
+
+    X = np.array([feature_vector(f) for f in feats_list], dtype=float)
+    n1, n0 = int(y.sum()), int((1 - y).sum())
+    se = float(np.sqrt((n1 + n0 + 1) / (12.0 * n1 * n0)))
+    band = 5.0 * se
+
+    offenders = []
+    for j, name in enumerate(FEATURE_NAMES):
+        col = X[:, j]
+        if not np.isfinite(col).all() or np.allclose(col, col[0]):
+            continue
+        a = auroc(col, y)
+        if abs(a - 0.5) > band:
+            offenders.append(f"{name} (AUROC {a:.3f})")
+
+    assert not offenders, (
+        "features separate clean from novel when the novel lineage contributes "
+        f"no reads, so they read the setup, not the sample: {offenders}"
+    )
+
+
+def test_calibration_is_refused_on_a_barcode_it_was_not_measured_on():
+    """The barcode is part of the conformal regime.
+
+    Measured at alpha = 0.10, scorer fixed and only the evaluation barcode
+    swapped, 5 seeds each: 40 lineages 0.094, 150 lineages 0.196, 300 lineages
+    0.288. The scorer transfers (AUROC 0.886 -> 0.864-0.896); the threshold
+    does not. The real barcode is rebuilt on every phylogeny update, so this
+    has to fail loudly rather than silently run at triple the budget.
+    """
+    a = synthetic_barcode(n_lineages=25, n_mutations=200, rng=0)
+    b = synthetic_barcode(n_lineages=60, n_mutations=400, rng=1)
+    assert a.fingerprint != b.fingerprint
+    assert synthetic_barcode(25, 200, rng=0).fingerprint == a.fingerprint
+
+    trained = train_abstainer(a, n_train=60, n_calibration=50, seed=0)
+    evaluate_abstainer(trained, a, n_eval=30, seed=7)  # same barcode: fine
+
+    with pytest.raises(ValueError, match="does not transfer"):
+        evaluate_abstainer(trained, b, n_eval=30, seed=7)
+
+    # Auditing the transfer deliberately stays possible.
+    evaluate_abstainer(
+        trained, b, n_eval=30, seed=7, allow_barcode_mismatch=True
+    )

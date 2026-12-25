@@ -1,0 +1,57 @@
+
+1. Zero-abundance null
+----------------------
+
+hard regime  (illumina, depth 100, perturb 3, novel 1e-09)
+  n_novel=419 n_clean=381, null is 0.5 +/- 0.063
+  clean: no feature separates the classes
+
+hard_ont regime  (ont, depth 150, perturb 1, novel 1e-09)
+  n_novel=385 n_clean=415, null is 0.5 +/- 0.063
+    median_depth                   AUROC 0.563
+
+POSITIVE CONTROL (real 5% lineage)  (illumina, depth 100, perturb 3, novel 0.05)
+  n_novel=406 n_clean=394, null is 0.5 +/- 0.063
+    max_excess_zscore              AUROC 0.970
+    orphan_combined_log10p         AUROC 0.949
+    min_orphan_log10p              AUROC 0.949
+    fisher_orphan_statistic        AUROC 0.949
+    n_excess_sites                 AUROC 0.849
+    excess_read_mass               AUROC 0.848
+    support_size                   AUROC 0.778
+    n_excess_orphan_sites          AUROC 0.756
+    excess_orphan_fraction         AUROC 0.756
+    unexplained_l1_unnormalised    AUROC 0.729
+    residual_concentration         AUROC 0.304
+    residual_p95_positive          AUROC 0.695
+    unexplained_l1_weighted        AUROC 0.671
+    abundance_entropy              AUROC 0.670
+    unexplained_l1                 AUROC 0.662
+    support_coherence              AUROC 0.573
+
+  The control must fire or the null test proves nothing.
+  A single marginal hit is usually noise: median_depth cleared the
+  band on 1 of 8 seeds at 0.563 and averaged 0.513 over all 8.
+
+2. Perturbation artefact
+------------------------
+ perturb k  detect @3%  false abst   AUROC
+         0        0.86       0.149   0.938
+         1        0.87       0.113   0.931
+         3        0.88       0.111   0.963
+         6        0.79       0.118   0.913
+
+  Flat in k, and k=0 (a real unmodified lineage) matches: the
+  perturbation is not what the detector is reading.
+
+3. Barcode transfer
+-------------------
+evaluation barcode               AUROC   detect   f.abst  recalibrated
+same (40 lineages)               0.886     0.81    0.087         0.105
+new, 40 lineages                 0.896     0.80    0.057         0.066
+new, 150 lineages                0.864     0.75    0.190         0.088
+new, 300 lineages                0.886     0.86    0.252         0.142
+
+  alpha = 0.100. The SCORER transfers; the conformal THRESHOLD
+  does not. Reusing calibration across a barcode change now raises,
+  which is what allow_barcode_mismatch=True is overriding here.

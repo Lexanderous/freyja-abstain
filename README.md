@@ -344,6 +344,67 @@ barcode has none. And `detection_by_abundance` hard-coded depth and
 whatever the caller ran: every band read 1.00 while the headline detection
 rate for the same model was 0.789.
 
+---
+
+## Auditing the features for leaks
+
+After the reference-column leak, the obvious question is whether anything else
+is reading the setup. `scripts/audit_leaks.py` is the standing check; output in
+`results/leak_audit.txt`. Three audits, each answering a different question.
+
+**1. The zero-abundance null.** Give the novel lineage an abundance of ~0. The
+label is still 1, the reference still loses its column, the perturbation still
+happens -- but the lineage contributes no reads, so the two classes are
+exchangeable. Any feature that still separates them is reading the setup. This
+is the test that would have caught the original leak, where
+`orphan_combined_log10p` was structurally 0 for every clean sample.
+
+All 25 features pass, on both the hard and hard_ont regimes. A positive
+control at 5% abundance fires 16 features up to AUROC 0.970, so the test has
+power rather than being merely insensitive.
+
+One caveat on reading it: `median_depth` cleared the Bonferroni band on one
+regime at AUROC 0.563, with the band at exactly 0.063. Across 8 seeds it
+averaged 0.513 and ran 0.470-0.562, so that was the extreme of eight and not a
+leak. A single marginal hit among 25 features is what noise looks like; check
+it across seeds before believing it.
+
+**2. Is the perturbation itself the tell?** The novel lineage is a real column
+with `k` mutations added and removed, which could produce patterns no real
+lineage would have. Detection at a fixed 3% abundance is flat in `k` -- 0.86,
+0.87, 0.88, 0.79 for k = 0, 1, 3, 6 -- and `k = 0`, which holds out a real
+unmodified lineage, matches the rest. The perturbation is not the signal.
+
+**3. Does any of it transfer to another barcode?** The scorer is trained and
+evaluated on the same 40 lineages. If it memorised them, nothing here means
+anything for a real barcode.
+
+| evaluation barcode | AUROC | detection | false abstention | recalibrated |
+|---|---|---|---|---|
+| same (40 lineages) | 0.886 | 0.81 | 0.087 | 0.105 |
+| new, 40 lineages | 0.896 | 0.80 | 0.057 | 0.066 |
+| new, 150 lineages | 0.864 | 0.75 | **0.190** | 0.088 |
+| new, 300 lineages | 0.886 | 0.86 | **0.252** | 0.142 |
+
+**The scorer transfers; the conformal threshold does not.** AUROC and detection
+hold up on barcodes the model never saw, so the 25 features are genuinely
+barcode-agnostic rather than memorised. But reusing a calibration set across a
+barcode change runs at two to three times the false-abstention budget, and the
+damage scales with how much the barcode grew. Confirmed over 5 seeds per size:
+0.094 at 40 lineages, 0.196 at 150, 0.288 at 300, against an alpha of 0.10.
+
+This is operationally serious rather than academic, because the real barcode is
+rebuilt every time the phylogeny is updated. **The barcode is now part of the
+conformal regime**: `Barcode.fingerprint` is keyed into the regime string, so
+reusing calibration across a barcode change raises instead of silently
+degrading. `allow_barcode_mismatch=True` exists for auditing the transfer
+deliberately, which is how the table above was produced.
+
+Still open: at 300 lineages even recalibration leaves the rate at 0.142. The
+0.10 budget is not recovered merely by recalibrating, which suggests the clean
+score distribution gets heavier-tailed as the barcode grows. That needs
+measuring on the real 1,487-lineage barcode before any deployment claim.
+
 ## Three things to verify in week 1
 
 1. **`matUtils extract -C` peak RAM on a 178 MB tree.** Undocumented, and the

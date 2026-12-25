@@ -193,7 +193,7 @@ def train_abstainer(
             scorer = OrphanScorer()
 
     abstainer = ConformalAbstainer(scorer, alpha=alpha).calibrate(
-        cal_feats, regime=f"{platform}:sim"
+        cal_feats, regime=f"{platform}:sim:{barcode.fingerprint}"
     )
 
     errors, difficulty = [], []
@@ -212,12 +212,40 @@ def train_abstainer(
         "scorer": scorer,
         "abstainer": abstainer,
         "interval_model": interval_model,
-        "regime": f"{platform}:sim",
+        # The barcode is PART of the regime. Keying it in means reusing a
+        # calibration set across a barcode change fails loudly as an
+        # unknown regime, instead of quietly running at 2-3x the
+        # false-abstention budget.
+        "regime": f"{platform}:sim:{barcode.fingerprint}",
+        "barcode_fingerprint": barcode.fingerprint,
         "train_X": X,
         "train_y": y,
         "train_records": train_records,
         "calibration_records": cal_records,
     }
+
+
+def _check_barcode(trained: dict, barcode: Barcode, allow_mismatch: bool) -> None:
+    """Refuse to reuse a calibration set on a barcode it was not measured on.
+
+    Measured at alpha = 0.10, scorer fixed, only the evaluation barcode swapped
+    (5 seeds each): 40 lineages 0.094, 150 lineages 0.196, 300 lineages 0.288.
+    The scorer transfers fine; the conformal threshold does not. Since the real
+    barcode is rebuilt on every phylogeny update, this is a live operational
+    hazard rather than a theoretical one.
+    """
+    want = trained.get("barcode_fingerprint")
+    if want is None or allow_mismatch or want == barcode.fingerprint:
+        return
+    raise ValueError(
+        f"calibration was measured on barcode {want}, not "
+        f"{barcode.fingerprint}. The conformal threshold does not transfer "
+        f"across barcodes: measured false abstention rises to about 0.20 on a "
+        f"150-lineage barcode and 0.29 on a 300-lineage one, against an alpha "
+        f"of 0.10. Recalibrate with train_abstainer on this barcode, or pass "
+        f"allow_barcode_mismatch=True if you are deliberately auditing the "
+        f"transfer."
+    )
 
 
 def evaluate_abstainer(
@@ -228,8 +256,10 @@ def evaluate_abstainer(
     seed: int = 7,
     novel_prob: float = 0.5,
     simulator_kwargs: dict | None = None,
+    allow_barcode_mismatch: bool = False,
 ) -> dict:
     """Evaluate once, on a fresh simulator seed, and return every headline number."""
+    _check_barcode(trained, barcode, allow_barcode_mismatch)
     kwargs = dict(simulator_kwargs or {})
     sim = MixtureSimulator(barcode, platform=platform, rng=seed)
     mixes = sim.batch(n_eval, novel_prob=novel_prob, novel=1, **kwargs)
@@ -290,6 +320,7 @@ def detection_by_abundance(
     seed: int = 11,
     perturb_novel: int = 3,
     simulator_kwargs: dict | None = None,
+    allow_barcode_mismatch: bool = False,
 ) -> list[dict]:
     """Detection rate as a function of how abundant the unseen lineage is.
 
@@ -298,6 +329,7 @@ def detection_by_abundance(
     third of the sample has not solved the surveillance problem, because by
     then clinical sequencing has already found it.
     """
+    _check_barcode(trained, barcode, allow_barcode_mismatch)
     abstainer: ConformalAbstainer = trained["abstainer"]
     regime = trained["regime"]
     # Conditions must match the ones the abstainer was calibrated under.
