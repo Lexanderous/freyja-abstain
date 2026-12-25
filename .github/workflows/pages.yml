@@ -1,0 +1,63 @@
+# Publishes site/ to GitHub Pages.
+#
+# Pages can only serve a branch subtree from / or /docs, and docs/ already
+# holds the research notes, so the site is uploaded as an artifact instead of
+# being served from a path. This also means site/ keeps its place in the repo
+# rather than being moved to suit the host.
+name: Deploy site to Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Let a running deploy finish rather than cancelling it, so a half-published
+# site is never left live.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the site has the data its charts fetch
+        # The page renders every figure from these two files. A .gitignore rule
+        # meant for the UShER trees swallowed site/data/ once already; if that
+        # regresses, fail here rather than publishing empty charts.
+        run: |
+          set -euo pipefail
+          for f in site/index.html site/js/app.js site/js/charts.js \
+                   site/css/style.css site/data/barcode.json site/data/results.json; do
+            test -s "$f" || { echo "missing or empty: $f"; exit 1; }
+          done
+          python3 -c 'import json,sys
+for p in ("site/data/barcode.json","site/data/results.json"):
+    with open(p, encoding="utf-8") as fh:
+        json.load(fh)
+    print(f"{p}: parses")'
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
