@@ -346,6 +346,27 @@ rate for the same model was 0.789.
 
 ---
 
+## The site
+
+`site/` is a static, dependency-free page covering the method, the benchmark,
+the leak and the audit, with every chart drawn from measured data.
+
+```bash
+PYTHONPATH=src python scripts/export_site_data.py   # regenerate site/data/
+python -m http.server 8731 --directory site         # then open localhost:8731
+```
+
+It must be served over HTTP rather than opened from disk, because it loads its
+figures with `fetch`. There are no hard-coded measurements in the page: if a
+number is not in `site/data/*.json` it is not shown, and `export_site_data.py`
+rebuilds those files from the real dated barcode and the simulator.
+
+The barcode panels draw real matrix cells. An earlier version of that chart
+generated a plausible-looking matrix from a density parameter, which is
+precisely the kind of thing this project exists to catch.
+
+---
+
 ## Auditing the features for leaks
 
 After the reference-column leak, the obvious question is whether anything else

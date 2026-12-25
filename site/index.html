@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FreyjaAbstain — calibrated abstention for wastewater lineage deconvolution</title>
+<meta name="description" content="Knowing when not to answer. Abstention-aware SARS-CoV-2 lineage deconvolution for wastewater surveillance, with a finite-sample false-abstention guarantee.">
+<meta name="color-scheme" content="dark">
+<meta property="og:title" content="FreyjaAbstain">
+<meta property="og:description" content="Calibrated abstention for wastewater lineage deconvolution.">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="css/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23080a0e'/><path d='M26 70V30h28M26 50h22' stroke='%232dd4bf' stroke-width='9' fill='none' stroke-linecap='round'/><circle cx='70' cy='66' r='7' fill='%23fbbf24'/></svg>">
+</head>
+<body>
+
+<header class="nav">
+  <div class="nav-in">
+    <a class="brand" href="#top">freyja<span>·</span>abstain</a>
+    <button class="nav-toggle" id="navToggle" aria-label="Menu" aria-expanded="false">≡</button>
+    <nav class="nav-links" id="navLinks">
+      <a href="#problem">Problem</a>
+      <a href="#method">Method</a>
+      <a href="#barcode">Barcode</a>
+      <a href="#detection">Detection</a>
+      <a href="#leak">The leak</a>
+      <a href="#guarantee">Guarantee</a>
+      <a href="#audit">Audit</a>
+      <a href="#data">Data</a>
+      <a class="nav-ghost" href="https://github.com/Lexanderous/freyja-abstain" target="_blank" rel="noopener">GitHub ↗</a>
+    </nav>
+  </div>
+</header>
+
+<!-- ======================================================== hero -->
+<div class="hero" id="top">
+  <div class="wrap">
+    <p class="eyebrow">SDG 3 · Wastewater pathogen genomics · Selective prediction</p>
+    <h1>Knowing <em>when not to answer</em>.</h1>
+    <p class="lead">
+      Wastewater lineage deconvolution always returns an answer. When a lineage
+      is circulating that the reference has never seen, it returns a confident
+      wrong one — and nothing in the output says so. This project adds a
+      calibrated abstention layer with a finite-sample error guarantee, and
+      then spends most of its effort trying to prove that layer wrong.
+    </p>
+    <div class="pills">
+      <span class="pill on">Constrained LAD · linear program</span>
+      <span class="pill on">Split-conformal novelty detection</span>
+      <span class="pill">Depth-aware binomial null</span>
+      <span class="pill">Dated UShER reference</span>
+      <span class="pill">Leak-audited benchmark</span>
+    </div>
+    <div class="hero-stats" id="heroStats"></div>
+    <p class="note-sm">
+      Every figure on this page was measured by the scripts in the repository
+      and is recorded under <code>results/</code>. Numbers from simulation are
+      labelled as such. Nothing here is illustrative.
+    </p>
+  </div>
+</div>
+
+<!-- ===================================================== problem -->
+<section id="problem">
+  <div class="wrap">
+    <p class="eyebrow">The failure mode</p>
+    <h2>A solver that cannot say “I don’t know”</h2>
+    <p>
+      Freyja is the standard tool for this task, and it is a good one. It
+      solves a depth-weighted constrained least-absolute-deviations problem
+      against a lineage “barcode” matrix built from an UShER phylogeny. Read
+      from its source, the objective is:
+    </p>
+<pre><code>dep  = np.log2(depths + 1)
+A    = (df_barcodes * dep).T
+b    = mix * dep
+cost = cp.norm(A @ x - b, 1)
+constraints = [cp.sum(x) == 1, x &gt;= 0]</code></pre>
+    <div class="grid grid-2">
+      <div class="card bad">
+        <span class="tag red">Structural</span>
+        <h3><code>sum(x) == 1</code> is an equality</h3>
+        <p>
+          Abundances are forced to sum to exactly one across <em>known</em>
+          lineages. Unexplained mass is therefore not merely unreported — it is
+          inexpressible. A novel lineage at 20% must be absorbed by whichever
+          known lineages resemble it most.
+        </p>
+      </div>
+      <div class="card bad">
+        <span class="tag red">Unused</span>
+        <h3>The residual goes nowhere</h3>
+        <p>
+          A residual is computed and returned, and nothing consumes it. It is
+          unnormalised and depth-weighted, so it is not comparable between two
+          samples. There is no threshold, no null model, and no error
+          guarantee attached to it.
+        </p>
+      </div>
+    </div>
+    <div class="callout warn">
+      <h4>What this looks like in practice</h4>
+      <p>
+        The one published benchmark that inserts a genuinely unknown lineage
+        found that Freyja placed it near the root as a deep-branching “B”
+        lineage. The run did not fail. It produced a plausible, specific,
+        wrong answer — which in surveillance is worse than failing, because
+        somebody acts on it.
+        <span class="note-sm">Sutcliffe et al., <em>Microbial Genomics</em> 10(5), 2024.</span>
+      </p>
+    </div>
+  </div>
+</section>
+
+<!-- ====================================================== method -->
+<section id="method">
+  <div class="wrap">
+    <p class="eyebrow">Method</p>
+    <h2>Abstention with an error budget</h2>
+    <p class="lead">
+      The pitch is not a better point estimate. It is a defensible refusal: a
+      decision to withhold an answer whose error rate is bounded in finite
+      samples, with no distributional assumption.
+    </p>
+
+    <div class="grid grid-3" style="margin-bottom:28px">
+      <div class="card accent">
+        <h3>1 · Deconvolve</h3>
+        <p>
+          Constrained weighted LAD, written as an exact linear program and
+          solved with HiGHS. Depth weights match Freyja’s <code>log2</code>
+          scheme so results stay comparable to the standard tool.
+        </p>
+      </div>
+      <div class="card accent">
+        <h3>2 · Score the residual</h3>
+        <p>
+          25 features over the fit: unexplained mass, orphan-site structure,
+          and depth-aware binomial excess tests with Benjamini–Hochberg
+          control and Fisher aggregation across sites.
+        </p>
+      </div>
+      <div class="card accent">
+        <h3>3 · Abstain, calibrated</h3>
+        <p>
+          Split-conformal novelty detection turns any score into a p-value
+          against clean calibration samples. Abstain when p ≤ α. Under
+          exchangeability this bounds false abstention at α.
+        </p>
+      </div>
+    </div>
+
+    <div class="grid grid-2">
+      <div>
+        <h3>The conformal p-value</h3>
+<pre><code>p = (1 + #{calibration scores &gt;= s}) / (n + 1)
+
+abstain  ⟺  p &lt;= alpha</code></pre>
+        <p>
+          The <code>1 +</code> counts the test point itself, which is what
+          makes the bound hold at finite <em>n</em> rather than
+          asymptotically. It is the only honest way to set a threshold when
+          the training data are simulated and the deployment data are not.
+        </p>
+      </div>
+      <div>
+        <h3>Why aggregate, not threshold</h3>
+        <p>
+          A lineage at 1% produces no single striking site. It produces many
+          slightly elevated ones. A frequency cut-off sees nothing; a pooled
+          test over a lineage’s ~20 private sites sees it. That is why the
+          excess statistic combines per-site binomial tails rather than
+          taking a maximum.
+        </p>
+        <p class="note-sm">
+          The null rate is estimated per sample rather than fixed. A hard-coded
+          Illumina floor applied to nanopore data understates the null tenfold
+          and manufactures detections — see the audit below.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================================================== barcode -->
+<section id="barcode">
+  <div class="wrap">
+    <p class="eyebrow">The reference</p>
+    <h2>What a real barcode actually looks like</h2>
+    <p>
+      Everything downstream depends on the reference dictionary. A simulator
+      that does not reproduce its structure is not testing the problem. This
+      one is built from a <strong>dated</strong> UShER snapshot, because
+      analysing 2022 samples with today's phylogeny leaks the future into the
+      reference.
+    </p>
+
+    <div class="controls">
+      <div class="seg" id="blockToggle" role="group" aria-label="Matrix source">
+        <button data-block="real" aria-pressed="true">Real UShER</button>
+        <button data-block="synth" aria-pressed="false">Simulated</button>
+      </div>
+    </div>
+
+    <div class="chart-card" style="margin-bottom:18px">
+      <div class="chart-head">
+        <div>
+          <div class="chart-title" id="blockTitle">Barcode structure</div>
+          <div class="chart-sub" id="blockSub"></div>
+        </div>
+      </div>
+      <div class="chart-box" id="blockChart" style="margin-top:14px"></div>
+      <p class="note-sm" id="blockNote"></p>
+    </div>
+
+    <div class="grid grid-2" style="margin-bottom:18px">
+      <div class="chart-card">
+        <div class="chart-head">
+          <div>
+            <div class="chart-title">Mutations per lineage, real barcode</div>
+            <div class="chart-sub">3,812 × 1,487, UShER 2022-06-01</div>
+          </div>
+        </div>
+        <div class="chart-box" id="histChart" style="margin-top:14px"></div>
+        <p class="note-sm">
+          Bimodal: pre-Omicron lineages carry about 9–14 mutations, Omicron
+          descendants 55–68. A branching process without saltation cannot
+          produce this shape, which is why the simulator models it explicitly.
+        </p>
+      </div>
+      <div class="chart-card">
+        <div class="chart-head">
+          <div>
+            <div class="chart-title">Structural match</div>
+            <div class="chart-sub">simulated vs real, same dimensions</div>
+          </div>
+        </div>
+        <div class="table-wrap" style="margin-top:14px">
+          <table id="barcodeTable"></table>
+        </div>
+      </div>
+    </div>
+
+    <h3>The hardest pairs are phylogenetic parent and child</h3>
+    <p>
+      Mutual coherence near 1 means an abundance split is close to
+      unidentifiable from any single sample. On a real barcode the worst pairs
+      are not random collisions — they are a lineage and its direct
+      descendant, differing by a single mutation out of nearly seventy.
+    </p>
+    <div class="table-wrap">
+      <table id="pairsTable"></table>
+    </div>
+    <p class="note-sm">
+      This is why the package reports identifiability ranges rather than point
+      estimates alone, and why the simulator places its near-twins on the
+      deepest lineages: a twin on a 20-mutation parent reaches cosine 0.976,
+      whereas BA.4 and BA.4.1 at 68 and 69 mutations reach 0.9927.
+    </p>
+  </div>
+</section>
+
+<!-- =================================================== detection -->
+<section id="detection">
+  <div class="wrap">
+    <p class="eyebrow">Benchmark</p>
+    <h2>Limit of detection, by regime</h2>
+    <p>
+      The headline number that matters is not AUROC. It is how small a novel
+      lineage can be before the detector stops seeing it — and whether
+      detection <em>falls</em> as the available evidence falls. A flat curve
+      means the benchmark is leaking, not that the detector is sensitive.
+    </p>
+
+    <div class="controls">
+      <div class="seg" id="regimeToggle" role="group" aria-label="Regime">
+        <button data-regime="easy" aria-pressed="false">easy</button>
+        <button data-regime="hard" aria-pressed="true">hard</button>
+        <button data-regime="hard_ont" aria-pressed="false">hard_ont</button>
+      </div>
+      <span class="pill" id="regimeDesc"></span>
+    </div>
+
+    <div class="grid grid-2" style="margin-bottom:18px">
+      <div class="chart-card">
+        <div class="chart-head">
+          <div>
+            <div class="chart-title">Detection vs abundance</div>
+            <div class="chart-sub" id="lodSub"></div>
+          </div>
+        </div>
+        <div class="chart-box" id="lodChart" style="margin-top:10px"></div>
+        <div class="legend" id="lodLegend"></div>
+      </div>
+      <div>
+        <div class="hero-stats" id="regimeStats" style="margin-bottom:16px"></div>
+        <div class="callout info" id="regimeVerdict" style="margin-top:0"></div>
+      </div>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-head">
+        <div>
+          <div class="chart-title">Trained model vs untrained one-line statistic</div>
+          <div class="chart-sub">
+            A benchmark where these two agree cannot tell you which method is better
+          </div>
+        </div>
+      </div>
+      <div class="chart-box" id="auroCompare" style="margin-top:14px"></div>
+      <div class="legend">
+        <span class="legend-item"><span class="legend-swatch" style="background:var(--s1)"></span>Learned scorer</span>
+        <span class="legend-item"><span class="legend-swatch" style="background:var(--s4)"></span>Untrained orphan statistic</span>
+      </div>
+      <p class="note-sm">
+        On the retired <code>easy</code> regime the untrained statistic scored
+        0.933 against the model's 0.989, and 0.5 is chance. On
+        <code>hard_ont</code> the untrained statistic sits at 0.495 — exactly
+        chance — while the model holds 0.902. That gap is what makes a
+        comparison meaningful.
+      </p>
+    </div>
+  </div>
+</section>
+
+<!-- ======================================================== leak -->
+<section id="leak">
+  <div class="wrap">
+    <p class="eyebrow">Case study · 2026-12-26</p>
+    <h2>The benchmark was leaking the label</h2>
+    <p class="lead">
+      This is the most important thing in the project, and nothing failed when
+      it was there. The numbers were simply better than the method deserved.
+    </p>
+
+    <div class="diff" style="margin:26px 0">
+      <div class="diff-pane before">
+        <div class="diff-head">before — leaks</div>
+<pre><code>reference = self.barcode
+if novel_names:
+    reference = reference.drop_lineages(novel_names)</code></pre>
+      </div>
+      <div class="diff-pane after">
+        <div class="diff-head">after — symmetric</div>
+<pre><code>reference = self.barcode
+if novel_names:
+    reference = reference.drop_lineages(novel_names)
+elif decoy_drop &gt; 0:
+    absent = [l for l in all_lineages
+              if l not in known_names]
+    reference = reference.drop_lineages(
+        rng.choice(absent, decoy_drop))</code></pre>
+      </div>
+    </div>
+
+    <p>
+      A clean sample was fit against the <strong>full</strong> barcode and a
+      novel sample against a barcode with a column <strong>removed</strong>.
+      Every site therefore belonged to some reference lineage in a clean
+      sample, so a clean sample had no orphan sites at all and the excess
+      statistic was <em>structurally exactly zero</em> for every one of them.
+      A novel sample had orphan sites whether or not its lineage was abundant
+      enough to see. The detector was reading <em>whether a column had been
+      dropped</em> — a property of the experimental setup, not of the sample.
+    </p>
+
+    <div class="chart-card" style="margin:24px 0">
+      <div class="chart-head">
+        <div>
+          <div class="chart-title">The signature: detection flat in abundance</div>
+          <div class="chart-sub">
+            Nanopore, depth 150. Expected alt reads the novel lineage
+            contributes at one site only it carries.
+          </div>
+        </div>
+      </div>
+      <div class="chart-box" id="leakChart" style="margin-top:10px"></div>
+      <div class="legend">
+        <span class="legend-item"><span class="legend-swatch" style="background:var(--red)"></span>Before the fix — flat at 0.90 across a 50× range</span>
+        <span class="legend-item"><span class="legend-swatch" style="background:var(--green)"></span>After the fix — monotone in the evidence</span>
+      </div>
+    </div>
+
+    <div class="grid grid-2">
+      <div class="card">
+        <h3>Why AUROC could not see it</h3>
+        <p>
+          Aggregate AUROC over a wide abundance band is dominated by the easy
+          top of the band. The leak is only visible when detection is
+          stratified against the physical evidence available, which is what
+          the curve above does. A detector that fires at half an alt read is
+          not sensitive; it is reading something else.
+        </p>
+      </div>
+      <div class="card">
+        <h3>What is legitimate</h3>
+        <p>
+          Pooling across a lineage's ~20 private sites is legitimate and is
+          the method's whole point, so detection above the floor at under one
+          read <em>per site</em> is expected. The test is not whether
+          detection is high at low per-site evidence. It is whether detection
+          <strong>falls</strong> as that evidence falls.
+        </p>
+      </div>
+    </div>
+
+    <h3 style="margin-top:34px">Everything else found in the same hunt</h3>
+    <div class="timeline">
+      <div class="tl-item hit">
+        <div class="tl-date">Dead code, presented as a feature</div>
+        <div class="tl-title"><code>estimate_error_rate</code> was never called</div>
+        <p>
+          Exported, documented as adapting the error floor per sample, and
+          unreachable from the pipeline, which always used a hard-coded 0.002.
+          Nanopore data was therefore tested against an Illumina error floor
+          ten times too low. Wiring it in was not enough: its candidate set
+          needed barcode rows that no lineage carries, of which a barcode has
+          none, so it silently returned the fallback anyway.
+        </p>
+      </div>
+      <div class="tl-item hit">
+        <div class="tl-date">Stale conditions</div>
+        <div class="tl-title"><code>detection_by_abundance</code> ignored the regime</div>
+        <p>
+          Depth and perturbation were hard-coded, so the limit-of-detection
+          table reported the easy regime whatever the caller ran. Every band
+          read 1.00 while the headline detection rate for the same model was
+          0.789.
+        </p>
+      </div>
+      <div class="tl-item hit">
+        <div class="tl-date">My own measuring tools</div>
+        <div class="tl-title">A sweep that evaluated the wrong thing</div>
+        <p>
+          Conditions were passed to training but not to evaluation, so every
+          run evaluated at the default abundance. The giveaway: orphan AUROC
+          came back identical to three decimal places across a sixfold
+          abundance reduction.
+        </p>
+      </div>
+      <div class="tl-item fix">
+        <div class="tl-date">Standing check</div>
+        <div class="tl-title">The null test is now in the test suite</div>
+        <p>
+          <code>test_no_feature_separates_the_classes_at_zero_abundance</code>
+          would have caught the original leak directly, and runs on every
+          commit.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- =================================================== guarantee -->
+<section id="guarantee">
+  <div class="wrap">
+    <p class="eyebrow">The central claim</p>
+    <h2>Does the guarantee actually hold?</h2>
+    <p>
+      Abstention is only worth anything if its error rate is what it claims.
+      Measured over 12 independent repetitions, 1,800 clean samples, α = 0.10.
+    </p>
+
+    <div class="chart-card" style="margin-bottom:18px">
+      <div class="chart-head">
+        <div>
+          <div class="chart-title">False-abstention rate with 95% confidence interval</div>
+          <div class="chart-sub">Clean samples only; calibration and test use independent seeds</div>
+        </div>
+      </div>
+      <div class="chart-box" id="conformalChart" style="margin-top:10px"></div>
+    </div>
+
+    <div class="callout bad">
+      <h4>The interval was computed wrongly until 2026-12-26</h4>
+      <p>
+        The script pooled 1,800 clean samples under a Wilson interval. But the
+        samples are <strong>clustered</strong>: all 150 within a repetition
+        share one calibration set, so they are not independent. That reported
+        <code>[0.1002, 0.1220]</code> around 0.1106 — an interval that appears
+        to exclude α, and which would have been written up as a violation of
+        the project's central claim. Treating the repetition as the unit of
+        replication, which is correct because the guarantee is marginal over
+        calibration draws, gives <code>[0.094, 0.127]</code>, which does not.
+        Both are now printed, and the naive one is labelled.
+      </p>
+    </div>
+
+    <div class="grid grid-2">
+      <div class="chart-card">
+        <div class="chart-head">
+          <div>
+            <div class="chart-title">Per-repetition rates</div>
+            <div class="chart-sub">the spread is the point, not the mean</div>
+          </div>
+        </div>
+        <div class="chart-box" id="perRepChart" style="margin-top:10px"></div>
+        <p class="note-sm">
+          The untrained scorer ranges 0.067 to 0.153 across repetitions. The
+          guarantee is marginal over calibration draws, not conditional on
+          one, so a single deployment can sit well off α. That belongs in a
+          paper rather than in a footnote.
+        </p>
+      </div>
+      <div>
+        <div class="callout warn" style="margin-top:0">
+          <h4>A conformal score must vary within the clean class</h4>
+          <p>
+            On the retired easy regime, all 100 clean calibration scores from
+            the learned model were <em>identical</em>. With every score tied, a
+            clean sample at that value gets p = 1.0 and never abstains, while
+            anything else gets p ≈ 0.0099 and always does. Conformal
+            abstention silently degenerates into a hard threshold and α stops
+            having any effect. Nothing fails — the guarantee still holds, it
+            just stops meaning anything.
+          </p>
+        </div>
+        <div class="callout good">
+          <h4>The cause was easy training data</h4>
+          <p>
+            The first diagnosis was <code>predict_proba</code> underflow.
+            Moving to the logit scale disproved it: the scores stayed identical
+            at −11.282. The real cause is that the task became separable, and a
+            depth-3 boosted ensemble routes every clean sample to one leaf.
+            Training on hard examples fixes it with no change to the model —
+            100 distinct calibration scores instead of 1.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================================================= audit -->
+<section id="audit">
+  <div class="wrap">
+    <p class="eyebrow">Adversarial self-check</p>
+    <h2>Auditing every feature for setup-dependent signal</h2>
+    <p class="lead">
+      After one leak, the question is whether anything else reads the setup.
+      <code>scripts/audit_leaks.py</code> is the standing check.
+    </p>
+
+    <div class="grid grid-3" style="margin-bottom:24px">
+      <div class="card good">
+        <span class="tag green">Passed</span>
+        <h3>Zero-abundance null</h3>
+        <p>
+          Give the novel lineage ~0 abundance: label still 1, column still
+          dropped, but no reads contributed, so the classes are exchangeable.
+          <strong>All 25 features pass.</strong> A positive control at 5% fires
+          16 features up to AUROC 0.970, so the test has power rather than
+          being merely insensitive.
+        </p>
+      </div>
+      <div class="card good">
+        <span class="tag green">Passed</span>
+        <h3>Perturbation artefact</h3>
+        <p>
+          The novel lineage is a real column with <em>k</em> mutations added
+          and removed, which could create patterns no real lineage has.
+          Detection at a fixed 3% is flat in <em>k</em>, and holding out a
+          real <em>unmodified</em> lineage (k = 0) scores the same 0.86.
+        </p>
+      </div>
+      <div class="card bad">
+        <span class="tag red">Failed</span>
+        <h3>Barcode transfer</h3>
+        <p>
+          The scorer transfers to barcodes it never saw. The conformal
+          threshold does not — it runs at two to three times the
+          false-abstention budget, scaling with how much the barcode grew.
+        </p>
+      </div>
+    </div>
+
+    <div class="grid grid-2" style="margin-bottom:18px">
+      <div class="chart-card">
+        <div class="chart-head">
+          <div>
+            <div class="chart-title">Calibration reused across a barcode change</div>
+            <div class="chart-sub">5 seeds per size, α = 0.10</div>
+          </div>
+        </div>
+        <div class="chart-box" id="transferChart" style="margin-top:10px"></div>
+      </div>
+      <div class="chart-card">
+        <div class="chart-head">
+          <div>
+            <div class="chart-title">Feature importance, hard regime</div>
+            <div class="chart-sub">permutation importance, top 6 of 25</div>
+          </div>
+        </div>
+        <div class="chart-box" id="importanceChart" style="margin-top:10px"></div>
+        <p class="note-sm">
+          On the easy regime this was a single feature at +0.512 with every
+          other one at <em>exactly</em> 0.000 — a sign the benchmark had
+          stopped discriminating.
+        </p>
+      </div>
+    </div>
+
+    <div class="callout bad">
+      <h4>The barcode is part of the conformal regime</h4>
+      <p>
+        This is operationally serious rather than academic, because the real
+        barcode is rebuilt every time the phylogeny is updated — so every
+        rebuild was silently invalidating calibration.
+        <code>Barcode.fingerprint</code> is now keyed into the regime string,
+        so reusing calibration across a barcode change raises an error naming
+        both fingerprints and the measured rates, instead of degrading
+        quietly.
+      </p>
+    </div>
+
+    <div class="callout warn">
+      <h4>Open, and stated as open</h4>
+      <p>
+        At 300 lineages even recalibration leaves the rate at 0.142, so the
+        budget is not recovered by recalibrating alone. The clean score
+        distribution probably grows heavier-tailed as the barcode grows. This
+        needs measuring on the real 1,487-lineage barcode before any
+        deployment claim — and that barcode is already on disk, so it is
+        directly testable.
+      </p>
+    </div>
+
+    <h3 style="margin-top:34px">How to read a marginal hit</h3>
+    <p>
+      <code>median_depth</code> cleared the Bonferroni band on one regime at
+      AUROC 0.563, with the band at exactly 0.063. Across 8 seeds it averaged
+      0.513 and ranged 0.470–0.562, so it was the extreme of eight rather than
+      a leak. One marginal hit among 25 features is what noise looks like;
+      check it across seeds before believing it.
+    </p>
+  </div>
+</section>
+
+<!-- ======================================================== data -->
+<section id="data">
+  <div class="wrap">
+    <p class="eyebrow">Provenance</p>
+    <h2>Data, prior art and reproducibility</h2>
+
+    <h3>Datasets</h3>
+    <div class="table-wrap" style="margin-bottom:28px">
+      <table id="dataTable"></table>
+    </div>
+
+    <h3>Where this sits against existing work</h3>
+    <p>
+      Residual-based novelty flagging on UShER trees already exists, and so
+      does de-novo reconstruction. The open ground is not detection. It is
+      <strong>calibration</strong>: a correct null model, an abstention
+      decision with an attached error guarantee, and an identifiability
+      condition for the omitted-atom case.
+    </p>
+    <div class="grid grid-2" id="priorArt" style="margin-bottom:28px"></div>
+
+    <h3>Verified toolchain</h3>
+    <p>
+      Versions below were invoked and read back, not assumed. The environment
+      is reproducible from <code>environment.yml</code> via
+      <code>scripts/setup_wsl.sh</code>.
+    </p>
+    <div class="table-wrap">
+      <table id="toolTable"></table>
+    </div>
+
+    <div class="callout info" style="margin-top:28px">
+      <h4>Reproducing every figure on this page</h4>
+<pre style="margin:10px 0 0"><code>bash scripts/setup_wsl.sh
+bash scripts/fetch_usher_snapshot.sh 2022-06-01
+bash scripts/build_barcode.sh 2022-06-01
+
+PYTHONPATH=src python -m pytest tests -q          # 47 tests
+PYTHONPATH=src python scripts/demo.py --regime hard
+PYTHONPATH=src python scripts/check_conformal.py
+PYTHONPATH=src python scripts/audit_leaks.py
+PYTHONPATH=src python scripts/export_site_data.py</code></pre>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-grid">
+      <div>
+        <h4>Repository</h4>
+        <ul>
+          <li><a href="https://github.com/Lexanderous/freyja-abstain" target="_blank" rel="noopener">github.com/Lexanderous/freyja-abstain</a></li>
+          <li>MIT licensed</li>
+          <li>47 tests, 9 modules</li>
+        </ul>
+      </div>
+      <div>
+        <h4>Measurements</h4>
+        <ul>
+          <li><code>results/benchmark_regimes.txt</code></li>
+          <li><code>results/conformal_check.txt</code></li>
+          <li><code>results/leak_audit.txt</code></li>
+          <li><code>results/toolchain.txt</code></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Standards</h4>
+        <ul>
+          <li>Dated references only</li>
+          <li>Null model before threshold</li>
+          <li>Leak audit before any claim</li>
+          <li>Negative results published</li>
+        </ul>
+      </div>
+    </div>
+    <p class="note-sm" style="margin:0">
+      A research prototype. Every number shown was measured in simulation
+      unless stated otherwise; none has been validated against real sequencing
+      reads yet, and the page says so wherever it matters. Nothing here is a
+      clinical or public-health recommendation.
+    </p>
+  </div>
+</footer>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

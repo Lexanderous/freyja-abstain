@@ -1,0 +1,272 @@
+{
+ "_provenance": {
+  "measured_on": "2026-12-26",
+  "reproduce": [
+   "PYTHONPATH=src python scripts/demo.py --regime hard",
+   "PYTHONPATH=src python scripts/check_conformal.py",
+   "PYTHONPATH=src python scripts/audit_leaks.py",
+   "PYTHONPATH=src python scripts/compare_real_vs_synthetic.py --barcode data/barcodes/2022-06-01/usher_barcodes.csv"
+  ],
+  "note": "Every figure here was measured by the scripts above and is recorded in results/. Simulated unless stated; no number is illustrative."
+ },
+
+ "regimes": [
+  {
+   "id": "easy",
+   "label": "easy",
+   "subtitle": "the old default, retired",
+   "platform": "Illumina",
+   "novel_pct": "2-30%",
+   "depth": 500,
+   "orphan_auroc": 0.933,
+   "learned_auroc": 0.989,
+   "detection": 0.977,
+   "false_abstention": 0.0,
+   "risk_reduction": 0.13,
+   "calibration_unique": 1,
+   "lod": [
+    {"band": "1-2%", "detect": 0.15, "alt_reads": 5.4},
+    {"band": "2-5%", "detect": 0.78, "alt_reads": 12.0},
+    {"band": "5-10%", "detect": 1.0, "alt_reads": 26.4},
+    {"band": "10-20%", "detect": 1.0, "alt_reads": 52.1},
+    {"band": "20-40%", "detect": 1.0, "alt_reads": 96.3}
+   ],
+   "verdict": "Saturated. The untrained one-line statistic scores 0.933 against the model's 0.989, so nothing distinguishes methods, and all 100 clean calibration scores collapse to a single value, which makes the conformal layer a hard threshold and alpha inert."
+  },
+  {
+   "id": "hard",
+   "label": "hard",
+   "subtitle": "current default",
+   "platform": "Illumina",
+   "novel_pct": "0.5-5%",
+   "depth": 100,
+   "orphan_auroc": 0.566,
+   "learned_auroc": 0.911,
+   "detection": 0.803,
+   "false_abstention": 0.079,
+   "risk_reduction": 0.005,
+   "calibration_unique": 100,
+   "lod": [
+    {"band": "1-2%", "detect": 0.68, "alt_reads": 0.9},
+    {"band": "2-5%", "detect": 0.95, "alt_reads": 2.2},
+    {"band": "5-10%", "detect": 0.97, "alt_reads": 5.1},
+    {"band": "10-20%", "detect": 1.0, "alt_reads": 10.5},
+    {"band": "20-40%", "detect": 1.0, "alt_reads": 19.1}
+   ],
+   "verdict": "Discriminating. The untrained statistic falls to near chance, importance spreads over six features instead of one, and the calibration set grades rather than switches."
+  },
+  {
+   "id": "hard_ont",
+   "label": "hard_ont",
+   "subtitle": "nanopore, the Indian runs",
+   "platform": "ONT",
+   "novel_pct": "0.5-5%",
+   "depth": 150,
+   "orphan_auroc": 0.495,
+   "learned_auroc": 0.902,
+   "detection": 0.722,
+   "false_abstention": 0.062,
+   "risk_reduction": 0.005,
+   "calibration_unique": 100,
+   "lod": [
+    {"band": "1-2%", "detect": 0.4, "alt_reads": 1.5},
+    {"band": "2-5%", "detect": 0.75, "alt_reads": 3.5},
+    {"band": "5-10%", "detect": 0.88, "alt_reads": 7.8},
+    {"band": "10-20%", "detect": 0.9, "alt_reads": 14.2},
+    {"band": "20-40%", "detect": 0.95, "alt_reads": 30.0}
+   ],
+   "verdict": "Hardest of the three, and the most representative: a 2% error rate and a one-mutation descendant. The untrained statistic is exactly at chance."
+  }
+ ],
+
+ "leak": {
+  "title": "The reference column leak",
+  "found": "2026-12-26",
+  "alt_reads": [0.5, 1.1, 2.3, 5.0, 11.6, 25.8],
+  "before": [0.9, 0.9, 0.93, 1.0, 0.96, 0.96],
+  "after": [0.09, 0.17, 0.44, 0.84, 0.93, 0.94],
+  "code_before": "reference = self.barcode\nif novel_names:\n    reference = reference.drop_lineages(novel_names)",
+  "code_after": "reference = self.barcode\nif novel_names:\n    reference = reference.drop_lineages(novel_names)\nelif decoy_drop > 0:\n    absent = [l for l in all_lineages if l not in known_names]\n    reference = reference.drop_lineages(rng.choice(absent, decoy_drop))",
+  "explanation": "A clean sample was fit against the full barcode and a novel sample against a barcode with a column removed. Every site therefore belonged to some reference lineage in a clean sample, so it had no orphan sites at all and the excess statistic was structurally exactly zero for every one of them. The detector was reading whether a column had been dropped, which is a property of the experimental setup rather than of the sample.",
+  "signature": "Detection flat at 0.89-0.90 across a 50x abundance range, including a band where the novel lineage contributed 0.5 expected alt reads per site. Aggregate AUROC cannot see this; only the limit-of-detection curve can."
+ },
+
+ "conformal": {
+  "alpha": 0.1,
+  "repetitions": 12,
+  "calibration_n": 300,
+  "test_n": 150,
+  "clean_total": 1800,
+  "scorers": [
+   {
+    "name": "Untrained (orphan)",
+    "rate": 0.1072,
+    "ci": [0.0882, 0.1263],
+    "naive_ci": [0.0938, 0.1224],
+    "per_rep": [0.133, 0.147, 0.1, 0.1, 0.067, 0.107, 0.067, 0.113, 0.08, 0.153, 0.133, 0.087],
+    "verdict": "on target"
+   },
+   {
+    "name": "Learned",
+    "rate": 0.0239,
+    "ci": [0.0, 0.0478],
+    "naive_ci": [0.0178, 0.032],
+    "per_rep": [0.093, 0.007, 0.0, 0.087, 0.013, 0.0, 0.0, 0.0, 0.013, 0.0, 0.073, 0.0],
+    "verdict": "conservative"
+   }
+  ],
+  "inference_bug": "The interval was computed wrongly until 2026-12-26. The script pooled 1,800 clean samples under a Wilson interval, but the samples are clustered: all 150 in a repetition share one calibration set. That reported [0.1002, 0.1220] around 0.1106, which appears to exclude alpha and would have been written up as a violation. Treating the repetition as the unit of replication, which is correct because the guarantee is marginal over calibration draws, gives [0.094, 0.127], which does not."
+ },
+
+ "transfer": {
+  "alpha": 0.1,
+  "rows": [
+   {"barcode": "same (40 lineages)", "n": 40, "auroc": 0.886, "detection": 0.81, "false_abstention": 0.087, "recalibrated": 0.105},
+   {"barcode": "new, 40 lineages", "n": 40, "auroc": 0.896, "detection": 0.8, "false_abstention": 0.057, "recalibrated": 0.066},
+   {"barcode": "new, 150 lineages", "n": 150, "auroc": 0.864, "detection": 0.75, "false_abstention": 0.19, "recalibrated": 0.088},
+   {"barcode": "new, 300 lineages", "n": 300, "auroc": 0.886, "detection": 0.86, "false_abstention": 0.252, "recalibrated": 0.142}
+  ],
+  "five_seed": [
+   {"n": 40, "mean": 0.094, "seeds": [0.067, 0.108, 0.127, 0.067, 0.101]},
+   {"n": 150, "mean": 0.196, "seeds": [0.206, 0.299, 0.143, 0.118, 0.216]},
+   {"n": 300, "mean": 0.288, "seeds": [0.237, 0.35, 0.32, 0.247, 0.287]}
+  ],
+  "finding": "The scorer transfers; the conformal threshold does not. AUROC and detection hold up on barcodes the model never saw, so the 25 features are genuinely barcode-agnostic rather than memorised. But reusing a calibration set across a barcode change runs at two to three times the false-abstention budget, and the damage scales with how much the barcode grew.",
+  "open": "At 300 lineages even recalibration leaves the rate at 0.142, so the budget is not recovered by recalibrating alone. The clean score distribution probably gets heavier-tailed as the barcode grows. This needs measuring on the real 1,487-lineage barcode before any deployment claim."
+ },
+
+ "audit": {
+  "null_test": "Give the novel lineage an abundance of ~0. The label is still 1, the reference still loses its column, the perturbation still applies, but the lineage contributes no reads, so the two classes are exchangeable. Any feature that still separates them is reading the setup.",
+  "features_tested": 25,
+  "features_failing": 0,
+  "positive_control_fired": 16,
+  "positive_control_max_auroc": 0.97,
+  "near_miss": {
+   "feature": "median_depth",
+   "auroc": 0.563,
+   "band": 0.063,
+   "seeds_mean": 0.513,
+   "seeds_range": [0.47, 0.562],
+   "n_seeds": 8,
+   "verdict": "the extreme of eight seeds, not a leak"
+  },
+  "perturbation": [
+   {"k": 0, "detect": 0.86, "false_abstention": 0.149, "auroc": 0.938},
+   {"k": 1, "detect": 0.87, "false_abstention": 0.113, "auroc": 0.931},
+   {"k": 3, "detect": 0.88, "false_abstention": 0.111, "auroc": 0.963},
+   {"k": 6, "detect": 0.79, "false_abstention": 0.118, "auroc": 0.913}
+  ]
+ },
+
+ "features": [
+  {"name": "unexplained_l1", "group": "residual"},
+  {"name": "unexplained_l1_weighted", "group": "residual"},
+  {"name": "unexplained_l1_unnormalised", "group": "residual"},
+  {"name": "residual_max_positive", "group": "residual"},
+  {"name": "residual_p95_positive", "group": "residual"},
+  {"name": "orphan_count", "group": "orphan"},
+  {"name": "orphan_mass", "group": "orphan"},
+  {"name": "orphan_max_freq", "group": "orphan"},
+  {"name": "residual_concentration", "group": "residual"},
+  {"name": "residual_positive_share", "group": "residual"},
+  {"name": "residual_autocorr", "group": "residual"},
+  {"name": "support_size", "group": "fit"},
+  {"name": "abundance_entropy", "group": "fit"},
+  {"name": "support_coherence", "group": "fit"},
+  {"name": "fit_mass_deficit", "group": "fit"},
+  {"name": "covered_fraction", "group": "coverage"},
+  {"name": "median_depth", "group": "coverage"},
+  {"name": "n_excess_sites", "group": "excess"},
+  {"name": "n_excess_orphan_sites", "group": "excess"},
+  {"name": "excess_orphan_fraction", "group": "excess"},
+  {"name": "max_excess_zscore", "group": "excess"},
+  {"name": "fisher_orphan_statistic", "group": "excess"},
+  {"name": "min_orphan_log10p", "group": "excess"},
+  {"name": "excess_read_mass", "group": "excess"},
+  {"name": "orphan_combined_log10p", "group": "excess"}
+ ],
+
+ "importance_hard": [
+  {"name": "fisher_orphan_statistic", "value": 0.3173},
+  {"name": "max_excess_zscore", "value": 0.0947},
+  {"name": "abundance_entropy", "value": 0.0373},
+  {"name": "covered_fraction", "value": 0.02},
+  {"name": "support_size", "value": 0.0147},
+  {"name": "unexplained_l1_weighted", "value": 0.0107}
+ ],
+
+ "toolchain": [
+  {"tool": "freyja", "version": "2.0.8"},
+  {"tool": "usher", "version": "0.6.6"},
+  {"tool": "ivar", "version": "1.4.4"},
+  {"tool": "samtools", "version": "1.24 (htslib 1.24)"},
+  {"tool": "minimap2", "version": "2.31-r1302"},
+  {"tool": "sra-tools (fasterq-dump)", "version": "3.4.1"},
+  {"tool": "python", "version": "3.12.15"},
+  {"tool": "OS", "version": "Ubuntu 24.04.5 LTS on WSL2"}
+ ],
+
+ "data_sources": [
+  {
+   "name": "UShER mutation-annotated tree",
+   "detail": "public-2022-06-01.all.masked.pb.gz, 103 MB",
+   "scale": "8,473,890 sequences",
+   "access": "open, hgdownload.soe.ucsc.edu",
+   "note": "Dated snapshot. Using today's tree to analyse 2022 samples leaks the future into the reference."
+  },
+  {
+   "name": "Indian wastewater runs",
+   "detail": "11 BioProjects on SRA/ENA",
+   "scale": "~3,675 runs",
+   "access": "open, no registration",
+   "note": "NCBI and ENA run counts disagree by up to 8x for the same project; reconcile before quoting a number."
+  },
+  {
+   "name": "PRJNA1031245",
+   "detail": "synthetic mixtures of known composition",
+   "scale": "252 ONT runs",
+   "access": "open",
+   "note": "The only dataset here that can refute the simulator, because the true composition is known."
+  },
+  {
+   "name": "pango-designation",
+   "detail": "lineage definitions",
+   "scale": "~3,800 lineages",
+   "access": "CC BY-NC 4.0",
+   "note": "The GitHub API reports NOASSERTION for this repository; the licence file is the authority."
+  }
+ ],
+
+ "prior_art": [
+  {
+   "name": "Freyja",
+   "what": "The standard tool. Depth-weighted constrained LAD on an UShER barcode.",
+   "gap": "sum(x) == 1 is an equality, so unexplained mass is structurally inexpressible. It computes a residual, returns it, and nothing consumes it; it is unnormalised and depth-weighted, so it is not comparable across samples.",
+   "ref": "Karthikeyan et al., Nature 609, 101-108 (2022)"
+  },
+  {
+   "name": "WEPP",
+   "what": "Residual-based novel-variant flagging on UShER trees. Flags alleles about 2 SD from the mean as Unaccounted Alleles.",
+   "gap": "The 2 SD threshold has no null model and ignores that sequencing noise is binomial and therefore depth- and signal-dependent. There is no error guarantee attached to a flag.",
+   "ref": "Gangwar et al., PLOS Comput Biol 22(3):e1014124 (2026)"
+  },
+  {
+   "name": "COJAC",
+   "what": "Co-occurrence of mutations on the same amplicon read, for early variant detection.",
+   "gap": "Detects predefined variants only. It cannot flag a lineage nobody has defined yet.",
+   "ref": "Jahn et al., Nature Microbiology 7, 1151-1160 (2022)"
+  },
+  {
+   "name": "Unknown-lineage benchmark",
+   "what": "The only published benchmark that inserts a genuinely unknown lineage.",
+   "gap": "Found that Freyja placed the synthetic lineage near the root as a deep-branching B lineage, which is exactly the silent-failure mode this project is about.",
+   "ref": "Sutcliffe et al., Microbial Genomics 10(5) (2024)"
+  }
+ ],
+
+ "repo": {
+  "tests": 47,
+  "modules": 9,
+  "url": "https://github.com/Lexanderous/freyja-abstain"
+ }
+}

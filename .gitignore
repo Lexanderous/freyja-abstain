@@ -17,7 +17,12 @@ htmlcov/
 # UShER trees are ~178 MB each and read sets run to tens of GB. The repo holds
 # the code and the manifests that say which accessions to fetch; the data is
 # reproduced by running the fetch scripts, not by cloning.
-data/
+#
+# Anchored to the repo root with a leading slash. Written as a bare `data/` it
+# also swallowed site/data/, the small measured JSON the site is drawn from,
+# which would have published a site whose charts fetch files that are not in
+# the repository.
+/data/
 *.pb
 *.pb.gz
 *.fastq

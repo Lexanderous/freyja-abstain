@@ -26,3 +26,9 @@ environment.yml text eol=lf
 *.bam           binary
 *.bai           binary
 *.gz            binary
+
+# Site sources: keep LF so the published files are byte-identical everywhere.
+*.html  text eol=lf
+*.css   text eol=lf
+*.js    text eol=lf
+*.json  text eol=lf
