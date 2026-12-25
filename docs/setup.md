@@ -183,11 +183,42 @@ source, and neither of which produces an error when it bites:
    Building a 2022-dated barcode today applies present-day curation to a 2022
    reference — precisely the future knowledge the protocol exists to exclude.
 
-Trap 2 is **not fully closed**. The script detects `--noncl`, passes it, and
-writes `"leakage_free_confirmed": false` into the barcode's `provenance.json`.
-Confirm the flag's polarity by hand against your installed Freyja version
-before reporting any lead-time result. The alternative is a historical
-hierarchy snapshot from `Freyja-data/history_lineage_hierarchy/`.
+Trap 2 is now closed, but the fix is the opposite of what the flag name
+suggests, so it is worth stating exactly. In Freyja 2.0.8:
+
+```python
+@click.option('--noncl', is_flag=True, default=True, ...)
+...
+if noncl and pathogen == "SARS-CoV-2":
+    # keep only lineages present in lineages.yml, downloaded THIS RUN
+else:
+    print("Including lineages not yet in cov-lineages.")
+```
+
+`--noncl` already defaults to `True` and has no `--no-noncl` counterpart, so
+**passing it cannot disable the filter** — it only re-affirms it. An earlier
+version of `build_barcode.sh` passed `--noncl` believing it opted out, and
+would have produced precisely the leakage it existed to prevent while printing
+a message claiming otherwise.
+
+The only escape is `--pathogen`. With `manual`:
+
+- `get_curated_lineage_data()` no-ops — it is SARS-CoV-2 only
+- `get_cl_lineages()` takes its else branch, finds no config for `manual`,
+  and downloads nothing
+- the `lineages.yml` filter is skipped entirely
+
+**Why the filter is leakage, in the direction that is easy to get backwards.**
+`lineages.yml` fetched today reflects present-day curation. Applying it to a
+2022 tree does not add future lineages — it *removes* lineages that existed in
+2022 but were later withdrawn or renamed. The result is a 2022 reference
+cleaner than the real one ever was, which flatters every detection and
+lead-time number measured against it.
+
+The cost of `--pathogen manual` is no cov-lineages filtering at all, so the
+barcode retains tree-only lineages that cov-lineages never confirmed. That is
+the right trade: an unfiltered contemporaneous reference is honest, a reference
+filtered by the future is not.
 
 Missing snapshot days are normal — `2021/05/13` genuinely 404s. The fetch
 script walks back up to 7 days and records the date it **actually** got, never

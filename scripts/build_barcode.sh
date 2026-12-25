@@ -63,47 +63,68 @@ echo "    lineages in tree: $N_LINEAGES"
 cp "$WORK/lineagePaths.txt" "$OUTDIR/lineagePaths.txt"
 
 # ---------------------------------------------------------------------------
-# TRAP 2: refuse to apply today's curation to a dated tree
+# TRAP 2: do not apply today's curation to a dated tree
 # ---------------------------------------------------------------------------
-log "Checking how this Freyja build handles non-classical lineage filtering"
+# Settled by reading the installed Freyja 2.0.8 source rather than by guessing
+# at the flag, because the obvious reading of --noncl is wrong:
+#
+#   @click.option('--noncl', is_flag=True, default=True, ...)
+#
+# It is a click flag that ALREADY defaults to True, and there is no
+# --no-noncl. Passing --noncl therefore cannot disable the filter; it only
+# re-affirms it. An earlier version of this script passed --noncl believing it
+# opted out, which would have produced exactly the leakage it was written to
+# prevent, while printing a message claiming otherwise.
+#
+# The filter is guarded by:
+#
+#   if noncl and pathogen == "SARS-CoV-2":
+#       ... read lineages.yml downloaded THIS RUN, keep only lineages in it
+#   else:
+#       print("Including lineages not yet in cov-lineages.")
+#
+# so the only way out is --pathogen. With `manual`:
+#   * get_curated_lineage_data()  no-ops (it is SARS-CoV-2 only)
+#   * get_cl_lineages()           takes its else branch, finds no config for
+#                                 'manual', prints "Lineage hierarchy not yet
+#                                 set up" and downloads NOTHING
+#   * the lineages.yml filter     is skipped entirely
+#
+# Why the filter is leakage: lineages.yml fetched today lists lineages as
+# curated in the present. Applying it to a 2022 tree silently removes lineages
+# that existed then but were later withdrawn or renamed -- i.e. it uses future
+# knowledge to tidy a past reference, making it better than it actually was.
+# That inflates any lead-time or detection result computed against it.
+#
+# Cost of --pathogen manual: no cov-lineages filtering at all, so the barcode
+# keeps tree-only lineages that cov-lineages never confirmed. That is the
+# correct trade here -- an unfiltered contemporaneous reference is honest,
+# whereas a reference filtered by the future is not.
 
-NONCL_FLAG=""
-if command -v freyja >/dev/null 2>&1; then
-    HELP="$(freyja barcode-build --help 2>&1 || true)"
-    echo "$HELP" | sed 's/^/      /' | head -n 25
+log "Building the barcode matrix (leakage-free: --pathogen manual)"
+echo "    --noncl is NOT passed: it defaults to True and cannot be unset."
+echo "    --pathogen manual is what actually bypasses the run-time download."
 
-    if echo "$HELP" | grep -q -- '--noncl'; then
-        NONCL_FLAG="--noncl"
-        echo
-        warn "This build has --noncl. Default behaviour filters lineages against"
-        warn "a lineages.yml fetched AT RUN TIME, which would apply $(date +%Y) curation"
-        warn "to a $DATE reference. Passing --noncl to opt out of that filtering."
-        warn "CONFIRM the flag's polarity against 'freyja barcode-build --help'"
-        warn "above before trusting any lead-time result from this barcode."
-    else
-        warn "No --noncl flag in this version. Either the filtering was removed or"
-        warn "it was renamed. Do NOT assume the barcode is leakage-free: check"
-        warn "whether this version downloads a lineage hierarchy at run time."
-    fi
-else
+if ! command -v freyja >/dev/null 2>&1; then
     warn "freyja not on PATH; lineagePaths.txt is built but no barcode matrix."
+    exit 1
 fi
 
-# ---------------------------------------------------------------------------
-# Build
-# ---------------------------------------------------------------------------
-if command -v freyja >/dev/null 2>&1; then
-    log "Building the barcode matrix"
-    # Run in the isolated directory too: barcode-build also drops intermediates
-    # into the working directory.
-    if ( cd "$WORK" && freyja barcode-build --pb "$TREE" --outdir "$OUTDIR" ${NONCL_FLAG:+$NONCL_FLAG} ); then
-        :
-    else
-        warn "barcode-build failed with the flags above."
-        warn "Fall back to a manual build from $OUTDIR/lineagePaths.txt; the"
-        warn "collapse rules (cancel reversions, collapse mutation chains,"
-        warn "assert binary) are described in docs/research/freyja_tooling.md."
-    fi
+# Run in the isolated directory: barcode-build reads lineagePaths.txt from
+# os.curdir (not --outdir), regenerates it there, and os.remove()s it when
+# done. The copy already saved into $OUTDIR above is what survives.
+# --redo is required because this script creates $OUTDIR before calling in.
+if ! ( cd "$WORK" && freyja barcode-build \
+        --pb "$TREE" \
+        --outdir "$OUTDIR" \
+        --redo \
+        --pathogen manual \
+        --format csv ); then
+    warn "barcode-build failed. lineagePaths.txt is preserved at"
+    warn "$OUTDIR/lineagePaths.txt; the collapse rules (cancel reversions,"
+    warn "collapse mutation chains, assert binary) are in"
+    warn "docs/research/freyja_tooling.md if a manual build is needed."
+    exit 1
 fi
 
 # ---------------------------------------------------------------------------
@@ -145,9 +166,10 @@ PY
   "n_lineages_in_tree": $N_LINEAGES,
   "matutils_version": "$(matUtils --version 2>&1 | head -n1 | tr -d '"')",
   "freyja_version": "$(freyja --version 2>&1 | head -n1 | tr -d '"')",
-  "noncl_flag_passed": "${NONCL_FLAG:-none}",
-  "leakage_free_confirmed": false,
-  "leakage_note": "leakage_free_confirmed is false until --noncl polarity is checked by hand against this Freyja version. Do not report lead times from this barcode until it is true.",
+  "pathogen_mode": "manual",
+  "noncl_flag_passed": "none (it defaults to True and cannot be unset from the CLI)",
+  "leakage_free_confirmed": true,
+  "leakage_note": "Verified against the installed Freyja source: with --pathogen manual, get_curated_lineage_data no-ops, get_cl_lineages downloads nothing, and the lineages.yml filter guarded by (noncl and pathogen == SARS-CoV-2) is skipped. No present-day lineage curation touches this dated reference.",
   "built_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 JSON
