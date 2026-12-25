@@ -155,15 +155,61 @@ conda config --file "$PREFIX/.condarc" --show channels || true
 # ---------------------------------------------------------------------------
 # 3. The environment
 # ---------------------------------------------------------------------------
-SOLVER="mamba"
-command -v mamba >/dev/null 2>&1 || SOLVER="conda"
+# Network robustness. WSL routes DNS through a NAT proxy (nameserver
+# 10.255.255.254) that drops requests under heavy concurrency. mamba 2.x
+# fetches conda-forge as SHARDED repodata from prefix.dev, which means dozens
+# of simultaneous lookups, and the proxy fails some of them. Observed here as a
+# wall of "Could not resolve host: shards.prefix.dev" ending in
+# "Subdir conda-forge/noarch not loaded!" -- while plain curl to the same hosts
+# worked seconds later, i.e. transient, not blocked.
+log "Setting network retry policy"
+conda config --file "$PREFIX/.condarc" --set remote_max_retries 8 || true
+conda config --file "$PREFIX/.condarc" --set remote_backoff_factor 3 || true
+conda config --file "$PREFIX/.condarc" --set remote_connect_timeout_secs 30 || true
+conda config --file "$PREFIX/.condarc" --set remote_read_timeout_secs 120 || true
 
-if conda env list | awk '{print $1}' | grep -qx "$ENV_NAME"; then
-    log "Environment '$ENV_NAME' exists -- updating to match environment.yml"
-    "$SOLVER" env update -n "$ENV_NAME" -f "$REPO_DIR/environment.yml" --prune
-else
-    log "Creating environment '$ENV_NAME' (this takes a while)"
-    "$SOLVER" env create -n "$ENV_NAME" -f "$REPO_DIR/environment.yml"
+env_exists() { conda env list | awk '{print $1}' | grep -qx "$ENV_NAME"; }
+
+# Try mamba first (much faster), then fall back to conda. conda fetches classic
+# repodata.json from conda.anaconda.org and does not touch prefix.dev, so it
+# sidesteps the sharded-fetch failure entirely at the cost of a slower solve.
+run_env_step() {
+    local solver="$1" action="$2"
+    if [ "$action" = "update" ]; then
+        "$solver" env update -n "$ENV_NAME" -f "$REPO_DIR/environment.yml" --prune
+    else
+        "$solver" env create -n "$ENV_NAME" -f "$REPO_DIR/environment.yml"
+    fi
+}
+
+if env_exists; then ACTION="update"; else ACTION="create"; fi
+log "Environment '$ENV_NAME': $ACTION (this takes a while)"
+
+SOLVED=0
+if command -v mamba >/dev/null 2>&1; then
+    echo "    attempt 1/2: mamba"
+    if run_env_step mamba "$ACTION"; then
+        SOLVED=1
+    else
+        warn "mamba failed. If the errors above mention shards.prefix.dev or"
+        warn "'Subdir ... not loaded', that is the WSL DNS proxy under"
+        warn "concurrency, not a broken environment.yml. Falling back to conda,"
+        warn "which fetches classic repodata from conda.anaconda.org."
+        # A half-written environment would make conda's create fail outright.
+        if env_exists && [ "$ACTION" = "create" ]; then
+            warn "removing the partial environment first"
+            conda env remove -n "$ENV_NAME" -y || true
+        fi
+    fi
+fi
+
+if [ "$SOLVED" -eq 0 ]; then
+    echo "    attempt 2/2: conda"
+    if env_exists; then ACTION="update"; else ACTION="create"; fi
+    run_env_step conda "$ACTION" || die "both mamba and conda failed to build the environment.
+       Check network reachability from inside WSL first:
+           curl -sI https://conda.anaconda.org/conda-forge/noarch/repodata.json
+       If that returns 200, re-run this script; the failure was transient."
 fi
 
 conda activate "$ENV_NAME"
