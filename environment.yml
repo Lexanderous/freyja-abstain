@@ -1,0 +1,68 @@
+# Conda environment for the bioinformatics half of the project.
+#
+# This MUST be created inside Linux (WSL2 on Windows). Not a preference:
+# usher/matUtils, ivar, samtools and minimap2 have no Windows conda builds, and
+# Freyja shells out with subprocess.run(..., executable="/bin/bash"), so a
+# Windows Python cannot drive it even if the binaries existed.
+#
+# Channel order matters and is not interchangeable. conda-forge must outrank
+# bioconda, and `defaults` is deliberately absent: Anaconda's default channels
+# carry terms of use that an academic project should not silently accept, and
+# mixing them with conda-forge is the usual cause of unsolvable environments.
+#
+# Verified: the bioconda `freyja` 2.0.8-0 package depends on `usher`, `ivar`
+# and `samtools`, so matUtils arrives with Freyja rather than needing a
+# separate install. They are still listed below so the environment states its
+# own requirements rather than relying on a transitive dependency that an
+# upstream release could drop.
+#
+#   mamba env create -f environment.yml
+#   conda activate wwabstain-bio
+
+name: wwabstain-bio
+
+channels:
+  - conda-forge
+  - bioconda
+
+dependencies:
+  # Pin the minor version, not the patch. Freyja's barcode format and CLI
+  # changed between 1.x and 2.x; patch releases within 2.0 are safe and
+  # pinning them exactly only invites solver pain.
+  - freyja=2.0.*
+
+  # Named explicitly even though Freyja pulls them in. matUtils is what
+  # actually builds a dated barcode, so an upstream dependency change must
+  # break the solve loudly rather than silently remove the tool.
+  - usher
+  - ivar
+  - samtools>=1.19
+
+  # Alignment and read retrieval. Not Freyja dependencies.
+  - minimap2
+  - sra-tools>=3.0        # fasterq-dump
+  - pigz                  # parallel gzip; trees and FASTQs are large
+
+  # Python side. Kept in the same env so one `conda activate` runs both the
+  # bioinformatics tools and this package's analysis code.
+  - python>=3.11
+  - numpy>=1.26
+  - scipy>=1.11
+  - scikit-learn>=1.4
+  - pandas>=2.0
+  - pyarrow>=14           # reading usher_barcodes.feather
+  - requests
+  - pytest
+  - pip
+
+# Deliberately NOT in this file:
+#
+#   ampseer   - NEB's primer-scheme inference tool. Not on bioconda as far as
+#               was checked; install from source per docs/setup.md. It matters
+#               more than its absence here suggests: a wrong primer BED creates
+#               false alt alleles at primer-binding sites, which is
+#               indistinguishable from a novel lineage. See docs/setup.md.
+#
+#   nf-core/viralrecon, CDC Aquascope, V-pipe - full pipelines. Useful as
+#               comparators later, each with its own heavy dependency tree.
+#               Install separately, never into this environment.

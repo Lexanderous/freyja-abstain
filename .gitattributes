@@ -1,0 +1,28 @@
+# Shell scripts MUST stay LF. A CRLF checkout makes bash fail with
+# "$'\r': command not found", which is confusing out of proportion to its
+# cause. These scripts are checked out on Windows and executed in WSL off the
+# same working tree, so this is not hypothetical.
+*.sh            text eol=lf
+
+# Same reasoning: these are read by Linux tooling.
+*.yml           text eol=lf
+*.yaml          text eol=lf
+environment.yml text eol=lf
+
+# Manifests are parsed, and a stray CR becomes part of the last field.
+*.tsv           text eol=lf
+*.csv           text eol=lf
+
+# Python and docs are safe either way; normalise for consistent diffs.
+*.py            text eol=lf
+*.md            text eol=lf
+*.toml          text eol=lf
+*.json          text eol=lf
+
+# Never touch binary scientific data, should any ever be force-added.
+*.pb            binary
+*.pb.gz         binary
+*.feather       binary
+*.bam           binary
+*.bai           binary
+*.gz            binary

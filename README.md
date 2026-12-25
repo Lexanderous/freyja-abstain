@@ -252,6 +252,38 @@ Verified live against the ENA and NCBI APIs:
 
 ---
 
+## Getting the bioinformatics stack running
+
+Everything in this repository currently runs on simulated data. To reach real
+reads you need the Linux toolchain, which is a hard requirement rather than a
+preference: `usher`/`matUtils`, `ivar`, `samtools` and `minimap2` have no
+Windows conda builds, and Freyja shells out with
+`subprocess.run(..., executable="/bin/bash")`.
+
+See **[docs/setup.md](docs/setup.md)**. In short:
+
+```bash
+bash scripts/setup_wsl.sh            # Miniforge + environment.yml, then verifies every tool runs
+bash scripts/fetch_usher_snapshot.sh 2022-06-01
+bash scripts/build_barcode.sh 2022-06-01
+```
+
+The fetch and build scripts exist to handle three traps that produce **no error
+message** when they bite:
+
+- Analysing a 2022 sample against today's UShER tree answers a much easier
+  question, because today's tree already contains the lineage being
+  "discovered". Dated snapshots are not optional.
+- `lineagePaths.txt` is written to the process working directory rather than
+  `--outdir`, so parallel dated builds silently clobber each other.
+- Freyja's non-classical lineage filter downloads `lineages.yml` at run time,
+  applying present-day curation to a dated reference. **This one is not fully
+  closed** — the build records `"leakage_free_confirmed": false` until the flag
+  polarity is checked by hand against your installed version.
+
+URL pattern verified 2026-12-25: `2021-05-25` → 13 MB, `2022-06-01` → 102 MB,
+`2026-12-23` → 178 MB, and the known-missing `2021-05-13` correctly 404s.
+
 ## Repository layout
 
 ```
