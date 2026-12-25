@@ -36,6 +36,55 @@ import numpy as np
 from .barcode import Barcode
 
 
+BENCHMARK_REGIMES: dict[str, dict] = {
+    # The conditions a benchmark runs under decide what it can tell you.
+    #
+    # "easy" was the default until 2026-12-26. Measured on it, novelty AUROC
+    # reaches 0.989 and detection 0.98 -- but perfect separation means the
+    # benchmark has stopped distinguishing methods, and it hides two things.
+    # The untrained orphan statistic scores 0.933 there, so a one-line
+    # statistic looks nearly as good as anything else; and a boosted model
+    # separates the classes so completely that all 100 clean calibration
+    # scores collapse to a single value, which silently reduces conformal
+    # abstention to a hard threshold and makes alpha inert.
+    #
+    # "hard" is the default now. The novel lineage holds 0.5-5% instead of
+    # 2-30%, and depth is 100 rather than 500. Measured: learned AUROC 0.898,
+    # orphan 0.566 -- near chance, so the hard problem defeats the simple
+    # statistic and the comparison means something again -- detection 0.77,
+    # false abstention 0.090 against an alpha of 0.10, and 100 distinct
+    # calibration scores, so the conformal layer grades rather than switches.
+    #
+    # "hard_ont" is the same at ONT error and dropout rates, which is what the
+    # Indian wastewater runs this project targets mostly are.
+    #
+    # Do not tune these to make a method look good. The limit-of-detection
+    # curve, not the aggregate AUROC, says whether a regime is fair: detection
+    # must RISE with the expected number of alt reads the novel lineage
+    # contributes, and must sit at the false-abstention floor below about one
+    # read, where there is nothing for any method to read. A flat curve means
+    # the benchmark is leaking, not that the detector is good.
+    "easy": {
+        "platform": "illumina",
+        "novel_fraction": (0.02, 0.30),
+        "mean_depth": 500.0,
+        "perturb_novel": 3,
+    },
+    "hard": {
+        "platform": "illumina",
+        "novel_fraction": (0.005, 0.05),
+        "mean_depth": 100.0,
+        "perturb_novel": 3,
+    },
+    "hard_ont": {
+        "platform": "ont",
+        "novel_fraction": (0.005, 0.05),
+        "mean_depth": 150.0,
+        "perturb_novel": 1,
+    },
+}
+
+
 @dataclass
 class Mixture:
     """One simulated sample, with everything needed to grade a method."""
@@ -157,6 +206,7 @@ class MixtureSimulator:
         error_rate: float | None = None,
         perturb_novel: int = 0,
         min_depth: int = 10,
+        decoy_drop: int = 1,
     ) -> Mixture:
         """Draw one mixture.
 
@@ -250,9 +300,37 @@ class MixtureSimulator:
             {name: float(p) for name, p in zip(novel_names, novel_props)}
         )
 
+        # The reference must look the same whether or not a novel lineage is
+        # present, or the label leaks into the input.
+        #
+        # Previously a clean sample was fit against the FULL barcode and a novel
+        # sample against one with the novel column removed. Every barcode site
+        # then belonged to some reference lineage in a clean sample, so it had
+        # no orphan sites at all and orphan_combined_log10p was *structurally*
+        # exactly 0 -- while a novel sample had orphan sites regardless of
+        # whether its lineage was abundant enough to see.
+        #
+        # The detector read "was a column dropped", a property of the setup and
+        # not of the sample. Measured: detection sat flat at 0.89-0.90 across a
+        # 50x abundance range, including a band where the novel lineage
+        # contributed 0.5 expected alt reads, and it leaked hardest on ONT,
+        # where sequencing error puts the most spurious reads on those sites.
+        #
+        # A clean sample now also loses a column: a decoy drawn from lineages
+        # absent from the mixture, so its true abundance is 0 and the fit is
+        # unaffected, but the orphan-site structure matches.
         reference = self.barcode
+        dropped_names = list(novel_names)
         if novel_names:
             reference = reference.drop_lineages(novel_names)
+        elif decoy_drop > 0:
+            absent = [lin for lin in all_lineages if lin not in known_names]
+            k = min(int(decoy_drop), len(absent))
+            if k > 0:
+                dropped_names = [
+                    str(x) for x in self.rng.choice(absent, size=k, replace=False)
+                ]
+                reference = reference.drop_lineages(dropped_names)
 
         return Mixture(
             freqs=freqs,
@@ -268,6 +346,7 @@ class MixtureSimulator:
                 "error_rate": error_rate,
                 "mean_depth": mean_depth,
                 "perturb_novel": perturb_novel,
+                "dropped_from_reference": dropped_names,
                 "known_lineages": known_names,
                 "novel_profiles": novel_profiles,
             },
@@ -281,6 +360,9 @@ class MixtureSimulator:
         detection dataset.
         """
         novel_count = kwargs.pop("novel", 1)
+        # Clean samples lose as many reference columns as novel ones, so the
+        # two classes are indistinguishable from the reference's shape alone.
+        kwargs.setdefault("decoy_drop", novel_count if novel_count else 1)
         out = []
         for _ in range(n):
             draw_novel = self.rng.random() < novel_prob

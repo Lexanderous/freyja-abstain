@@ -1,0 +1,45 @@
+Benchmark regimes, measured 2026-12-26.
+Reproduce: PYTHONPATH=src python scripts/demo.py --regime <name>
+
+--- easy: illumina, novel 2.0%-30.0%, depth 500, perturb 3
+  orphan AUROC            : 0.933
+  learned AUROC           : 0.989
+  detection (novel)       : 0.977
+  false abstention (clean): 0.000  (alpha 0.1)
+  risk reduction          : +0.130
+  distinct calib. scores  : 1 of 100   <-- DEGENERATE: conformal is a hard threshold
+        band   detect  alt reads/site
+       1%-2%     0.15             5.4
+       2%-5%     0.78            12.0
+      5%-10%     1.00            26.4
+     10%-20%     1.00            52.1
+     20%-40%     1.00            96.3
+
+--- hard: illumina, novel 0.5%-5.0%, depth 100, perturb 3
+  orphan AUROC            : 0.566
+  learned AUROC           : 0.911
+  detection (novel)       : 0.803
+  false abstention (clean): 0.079  (alpha 0.1)
+  risk reduction          : +0.005
+  distinct calib. scores  : 100 of 100
+        band   detect  alt reads/site
+       1%-2%     0.68             0.9
+       2%-5%     0.95             2.2
+      5%-10%     0.97             5.1
+     10%-20%     1.00            10.5
+     20%-40%     1.00            19.1
+
+--- hard_ont: ont, novel 0.5%-5.0%, depth 150, perturb 1
+  orphan AUROC            : 0.495
+  learned AUROC           : 0.902
+  detection (novel)       : 0.722
+  false abstention (clean): 0.062  (alpha 0.1)
+  risk reduction          : +0.005
+  distinct calib. scores  : 100 of 100
+        band   detect  alt reads/site
+       1%-2%     0.40             1.5
+       2%-5%     0.75             3.5
+      5%-10%     0.88             7.8
+     10%-20%     0.90            14.2
+     20%-40%     0.95            30.0
+

@@ -27,7 +27,11 @@ import numpy as np
 
 from .barcode import Barcode
 from .deconvolve import Deconvolution
-from .excess import EXCESS_FEATURE_NAMES, excess_statistics
+from .excess import (
+    EXCESS_FEATURE_NAMES,
+    estimate_error_rate,
+    excess_statistics,
+)
 
 RESIDUAL_FEATURE_NAMES: tuple[str, ...] = (
     "unexplained_l1",
@@ -62,7 +66,7 @@ def residual_features(
     support_threshold: float = 1e-3,
     autocorr_lag: int = 1,
     positions: np.ndarray | None = None,
-    error_rate: float = 0.002,
+    error_rate: float | None = None,
     include_excess: bool = True,
 ) -> dict[str, float]:
     """Compute the full feature vector for one fit.
@@ -174,16 +178,35 @@ def residual_features(
         out["median_depth"] = 0.0
 
     if include_excess and depths is not None:
+        # A fixed error floor is wrong for anything but Illumina, and getting it
+        # wrong in this direction manufactures detections. Measured: with the
+        # old hard-coded 0.002 against ONT's true 0.02, every orphan site with
+        # any coverage looked like overwhelming excess, and novel samples were
+        # "detected" at 0.90 while the lineage contributed 0.5 expected alt
+        # reads -- flat across a 50x abundance range, which is the signature of
+        # a detector reading an artefact rather than a lineage.
+        #
+        # estimate_error_rate existed for this and was never called: exported,
+        # documented as adapting per sample, and dead. None now means estimate.
+        eff_error = (
+            estimate_error_rate(
+                fit.observed, depths, barcode, fitted=fit.fitted
+            )
+            if error_rate is None
+            else error_rate
+        )
+        out["estimated_error_rate"] = float(eff_error)
         out.update(
             excess_statistics(
                 fit,
                 barcode,
                 depths,
-                error_rate=error_rate,
+                error_rate=eff_error,
                 orphan_barcode_threshold=orphan_barcode_threshold,
             )
         )
     else:
+        out.setdefault("estimated_error_rate", float(error_rate or 0.002))
         for name in EXCESS_FEATURE_NAMES:
             out.setdefault(name, 0.0)
 

@@ -249,6 +249,8 @@ def estimate_error_rate(
     barcode: Barcode | np.ndarray,
     quantile: float = 0.95,
     min_depth: int = 50,
+    fitted: np.ndarray | None = None,
+    max_freq: float = 0.05,
 ) -> float:
     """Estimate the per-base error floor from invariant sites in this sample.
 
@@ -268,8 +270,29 @@ def estimate_error_rate(
     B = barcode.matrix if isinstance(barcode, Barcode) else np.asarray(barcode)
     freqs = np.asarray(freqs, dtype=float)
     depths = np.asarray(depths, dtype=float)
+    usable = (depths >= min_depth) & (freqs < max_freq)
+
+    # Preferred: sites no reference lineage carries at all. Rarely available --
+    # a barcode row exists because some lineage defines it, so this set is
+    # usually EMPTY, and on a simulated barcode it is empty by construction.
+    # It is also circular, being exactly the orphan set the excess test scores.
     max_in_ref = B.max(axis=1) if B.size else np.zeros_like(freqs)
-    candidate = (max_in_ref < 1e-9) & (depths >= min_depth) & (freqs < 0.05)
+    candidate = (max_in_ref < 1e-9) & usable
+
+    # Fallback: sites this fit predicts absent. A mixture holds a handful of
+    # lineages, so most barcode sites are predicted ~0 and observe nothing but
+    # noise. Abundant, and not the sites under test.
+    #
+    # A low-abundance novel lineage does contribute at some of them, biasing
+    # the floor up and the test towards silence. That is the safe direction and
+    # the original docstring already accepted the trade.
+    if candidate.sum() < 20 and fitted is not None:
+        candidate = (np.asarray(fitted, dtype=float) < 1e-3) & usable
+
+    # Last resort: every low-frequency covered site.
+    if candidate.sum() < 20:
+        candidate = usable
+
     if candidate.sum() < 20:
         return 0.002
     return float(max(np.quantile(freqs[candidate], quantile), 1e-4))

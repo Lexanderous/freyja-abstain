@@ -288,6 +288,8 @@ def detection_by_abundance(
     n_per_band: int = 60,
     platform: str = "illumina",
     seed: int = 11,
+    perturb_novel: int = 3,
+    simulator_kwargs: dict | None = None,
 ) -> list[dict]:
     """Detection rate as a function of how abundant the unseen lineage is.
 
@@ -298,13 +300,20 @@ def detection_by_abundance(
     """
     abstainer: ConformalAbstainer = trained["abstainer"]
     regime = trained["regime"]
+    # Conditions must match the ones the abstainer was calibrated under.
+    # Hard-coding depth and perturb_novel here made this table report the old
+    # easy regime whatever the caller ran: every band read 1.00 while the
+    # headline detection rate for the same model was 0.789.
+    kwargs = dict(simulator_kwargs or {})
+    kwargs.pop("novel_fraction", None)  # set per band below
+    kwargs.setdefault("perturb_novel", perturb_novel)
     out = []
     for lo, hi in bands:
         sim = MixtureSimulator(
             barcode, platform=platform, rng=seed + int(lo * 1000)
         )
         mixes = [
-            sim.sample(novel=1, novel_fraction=(lo, hi), perturb_novel=3)
+            sim.sample(novel=1, novel_fraction=(lo, hi), **kwargs)
             for _ in range(n_per_band)
         ]
         _, _, feats_list, records = fit_from_mixtures(mixes)
@@ -323,6 +332,18 @@ def detection_by_abundance(
                 ),
                 "mean_orphan_mass": float(
                     np.mean([r["features"]["orphan_mass"] for r in records])
+                ),
+                # Expected alt reads the novel lineage itself contributes at a
+                # site only it carries. Below about 1 there is nothing to read,
+                # and a detection rate well above the false-abstention floor
+                # there means the benchmark is leaking, not that the detector
+                # is good.
+                "mean_expected_alt_reads": float(
+                    np.mean([
+                        r["novel_fraction"] * np.median(m.depths[m.depths > 0])
+                        for r, m in zip(records, mixes)
+                        if (m.depths > 0).any()
+                    ])
                 ),
             }
         )

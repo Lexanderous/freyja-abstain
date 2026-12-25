@@ -92,6 +92,7 @@ from .residual import (
     top_unexplained_mutations,
 )
 from .simulate import (
+    BENCHMARK_REGIMES,
     AmpliconScheme,
     Mixture,
     MixtureSimulator,
@@ -103,6 +104,7 @@ __version__ = "0.1.0"
 __all__ = [
     "AbstentionDecision",
     "AmpliconScheme",
+    "BENCHMARK_REGIMES",
     "Barcode",
     "ConformalAbstainer",
     "ConformalAbundanceInterval",

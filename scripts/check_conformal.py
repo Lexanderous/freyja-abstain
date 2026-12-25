@@ -67,13 +67,38 @@ def run(scorer_name: str, n_rep: int = 12, n_cal: int = 300, n_test: int = 150,
         total += len(flags)
         per_rep.append(float(np.mean(flags)))
 
-    lo, hi = wilson(flagged, total)
+    # The observations are CLUSTERED: all n_test samples in a repetition share
+    # one calibration set, so they are not independent and a Wilson interval on
+    # the pooled count understates the uncertainty badly. An earlier version of
+    # this script did exactly that and reported [0.1002, 0.1220] around 0.1106,
+    # an interval that appeared to exclude alpha; accounting for the clustering
+    # gives [0.094, 0.127], which does not.
+    #
+    # The guarantee is marginal over calibration draws, so the right unit of
+    # replication is the repetition, not the sample. The interval below uses
+    # the spread BETWEEN repetitions.
+    rep = np.asarray(per_rep, dtype=float)
+    mean_rate = float(rep.mean())
+    if len(rep) > 1:
+        se = float(rep.std(ddof=1) / np.sqrt(len(rep)))
+        # t critical value, 95%, for the small number of repetitions used here.
+        tcrit = {2: 12.71, 3: 4.30, 4: 3.18, 5: 2.78, 6: 2.57, 7: 2.45,
+                 8: 2.36, 9: 2.31, 10: 2.26, 11: 2.23, 12: 2.20}.get(
+                     len(rep) - 1, 2.09)
+        lo, hi = mean_rate - tcrit * se, mean_rate + tcrit * se
+    else:
+        se, lo, hi = float("nan"), *wilson(flagged, total)
+    naive_lo, naive_hi = wilson(flagged, total)
+
     print(f"\nscorer                : {scorer_name}")
     print(f"repetitions           : {n_rep}  (calibration {n_cal}, test {n_test})")
     print(f"clean samples total   : {total}")
     print(f"false abstentions     : {flagged}")
-    print(f"realised rate         : {flagged / total:.4f}")
-    print(f"95% Wilson interval   : [{lo:.4f}, {hi:.4f}]")
+    print(f"realised rate         : {mean_rate:.4f}")
+    print(f"95% CI (between-rep)  : [{max(lo, 0.0):.4f}, {hi:.4f}]"
+          f"   <- the honest one")
+    print(f"   naive pooled Wilson: [{naive_lo:.4f}, {naive_hi:.4f}]"
+          f"   (too narrow: ignores clustering)")
     print(f"conformal target      : <= {alpha}")
     verdict = (
         "WITHIN target" if hi <= alpha + 1e-9

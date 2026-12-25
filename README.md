@@ -159,10 +159,19 @@ deployment data are not.
 
 Measured over 12 repetitions, 1,800 clean samples, alpha = 0.10:
 
-| Scorer | Realised rate | 95% Wilson interval | |
+| Scorer | Realised rate | 95% CI (between-repetition) | |
 |---|---|---|---|
-| Untrained (orphan) | 0.0950 | [0.0823, 0.1094] | on target |
-| Learned | 0.0017 | [0.0006, 0.0049] | **valid but vacuous** |
+| Untrained (orphan) | 0.1072 | [0.0882, 0.1263] | on target |
+| Learned | 0.0239 | [0.0000, 0.0478] | conservative |
+
+**The interval here was computed wrongly until 2026-12-26.** The script pooled
+1,800 clean samples and applied a Wilson interval, but the samples are
+*clustered*: all 150 in a repetition share one calibration set, so they are not
+independent. That reported [0.1002, 0.1220] around 0.1106 — an interval that
+appears to exclude alpha and would have been written up as a violation.
+Treating the repetition as the unit of replication, which is right because the
+guarantee is marginal over calibration draws, gives [0.094, 0.127], which does
+not. The script now prints both and labels the naive one.
 
 The untrained scorer sits on target. The learned one spends 2% of the error
 budget it was given, and the reason is a failure worth stating plainly.
@@ -242,43 +251,98 @@ median depth ~5.5; a 40-lineage barcode at realistic depth sits near 0.13 and
 structure is matched at any size; density is not, below a few hundred lineages.
 Use a real barcode via `read_barcode()` for anything being reported.
 
-## Headline numbers from the demo (simulated, 40 lineages, 320 sites)
+## Headline numbers from the demo
 
-Re-measured 2026-12-26 on the calibrated simulator. The previous column is
-kept because the change is the point.
+Re-measured 2026-12-26 under the **hard** regime, which is now the default.
+Evidence: `results/benchmark_regimes.txt`. Reproduce with
+`python scripts/demo.py --regime hard|hard_ont|easy`.
 
+| | easy (old default) | **hard** | hard_ont |
+|---|---|---|---|
+| novel lineage holds | 2–30% | **0.5–5%** | 0.5–5% |
+| depth | 500 | **100** | 150 |
+| platform | Illumina | **Illumina** | ONT |
+| orphan (untrained) AUROC | 0.933 | **0.566** | 0.495 |
+| learned AUROC | 0.989 | **0.911** | 0.902 |
+| detection rate | 0.977 | **0.803** | 0.722 |
+| false abstention (alpha 0.10) | 0.000 | **0.079** | 0.062 |
+| risk reduction | +0.130 | **+0.005** | +0.005 |
+| distinct calibration scores | **1 of 100** | 100 of 100 | 100 of 100 |
+
+**Why the default changed.** On the easy regime the untrained one-line
+statistic scores 0.933 against the model's 0.989, so nothing distinguishes
+methods; permutation importance put +0.512 on a single feature and *exactly*
+0.000 on all 24 others. Worse, the model separated the classes so completely
+that all 100 clean calibration scores collapsed to one value, which silently
+turns conformal abstention into a hard threshold and makes `alpha` inert. On
+the hard regime importance spreads over six features, the untrained statistic
+falls to chance, and the calibration set grades properly.
+
+**Abstention stops buying accuracy in the regime that matters.** Risk
+reduction falls from +0.130 to +0.005 — 9% of baseline risk. This is not a
+detector failure but a property of the regime: a lineage at 0.5–5% barely
+perturbs the fit, so there is little error available to remove. The value of
+abstaining here is *flagging* a novel lineage for an analyst, not improving
+the abundance estimates of the samples it keeps. Those are two different
+claims and the second must not be used to argue the first. The demo now says
+so on every run.
+
+---
+
+## A leak that made the benchmark look good
+
+Found 2026-12-26 while hardening the benchmark, and worth recording because
+nothing failed when it was there.
+
+The simulator built a clean sample's reference from the **full** barcode and a
+novel sample's from a barcode with the novel column **removed**:
+
+```python
+reference = self.barcode
+if novel_names:
+    reference = reference.drop_lineages(novel_names)   # only for novel samples
 ```
-                                  calibrated   old (dense)
-novelty AUROC                  :       0.985         0.908
-detection rate (novel present) :       0.969         0.820
-RRMSE, all samples             :       0.146         0.172
-RRMSE, reported samples only   :       0.036         0.067
-error reduction from abstaining:      +0.110        +0.106
-limit of detection, 1-2% band  :        0.70          0.33
-limit of detection, 2-5% band  :        1.00          0.57
-```
 
-`risk_reduction` is the number that decides whether the method is useful. A
-high AUROC with no risk reduction means the detector is flagging the wrong
-samples, and the demo warns loudly if that happens.
+Every barcode site therefore belonged to some reference lineage in a clean
+sample, so a clean sample had no orphan sites at all and
+`orphan_combined_log10p` was *structurally exactly 0* for every one of them.
+A novel sample had orphan sites whether or not its lineage was abundant enough
+to see. The detector was reading "was a column dropped" — a property of the
+experimental setup, not of the sample.
 
-**Making the barcode realistic made the problem easier, not harder.** That is
-the expected direction: a sparse dictionary cannot absorb arbitrary signal into
-some combination of lineages, so unexplained mutations stand out. It also means
-the old numbers were not merely noisy but measuring a different problem.
+**How it showed up.** Detection sat flat at 0.89–0.90 across a 50× abundance
+range, including a band where the novel lineage contributed 0.5 expected alt
+reads per site. Aggregate AUROC cannot reveal this; the limit-of-detection
+curve can, and a flat curve is the signature. It leaked hardest on ONT, where
+a 2% error rate puts the most spurious reads on those sites.
 
-**A conclusion that reversed.** The old simulator showed the untrained scorer
-beating the learned one (0.979 vs 0.965), and this README recommended reporting
-the statistic as the method. On the calibrated simulator it is the other way
-round (orphan 0.849, learned 1.000). The earlier recommendation was an artefact
-of the broken barcode.
+**The fix.** A clean sample now also loses a column — a decoy drawn from
+lineages absent from the mixture, so its true abundance is zero and the fit is
+unaffected, but the orphan-site structure matches. Detection then became
+monotone in the evidence available, which is what it should always have been:
 
-**Do not read AUROC 1.000 as success.** Perfect separation means the benchmark
-has stopped discriminating between methods, and the permutation importances say
-the same thing — `max_excess_zscore` carries +0.512 and every other feature
-exactly 0.000. The simulator has swung from unrealistically hard to probably
-too easy, and the honest next step is harder simulated conditions, not a
-victory lap.
+| expected alt reads / site | 0.5 | 1.1 | 2.3 | 5.0 | 11.6 | 25.8 |
+|---|---|---|---|---|---|---|
+| detection, before fix | 0.90 | 0.90 | 0.93 | 1.00 | 0.96 | 0.96 |
+| detection, after fix | 0.09 | 0.17 | 0.44 | 0.84 | 0.93 | 0.94 |
+
+Below one read per site detection now sits at the false-abstention floor.
+Note that pooling across a lineage's ~20 private sites is legitimate and is
+the method's whole point — a lineage at 1% produces no striking site, only
+many slightly elevated ones. The test is not whether detection is high at low
+per-site evidence, but whether it *falls* as that evidence falls.
+
+`test_clean_and_novel_samples_lose_the_same_reference_columns` pins this.
+
+**Two smaller bugs found alongside it.** `estimate_error_rate` was exported,
+documented as adapting the error floor per sample, and **never called** — the
+pipeline always used a hard-coded 0.002, so ONT data was tested against an
+Illumina error floor ten times too low. It is now wired in, and its candidate
+set no longer depends on barcode rows that no lineage carries, of which a
+barcode has none. And `detection_by_abundance` hard-coded depth and
+`perturb_novel`, so the limit-of-detection table reported the easy regime
+whatever the caller ran: every band read 1.00 while the headline detection
+rate for the same model was 0.789.
 
 ## Three things to verify in week 1
 

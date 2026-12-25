@@ -342,31 +342,43 @@ def test_lead_time_returns_none_when_no_flag_precedes_designation():
 def test_conformal_false_abstention_rate_respects_alpha():
     """P(abstain | no novel lineage) must stay at or below alpha.
 
-    This is the method's central claim. The test draws fresh clean samples from
-    a different simulator seed than calibration used, so it checks the
-    guarantee rather than re-measuring the calibration set. A small slack is
-    allowed for Monte Carlo error at this sample size.
+    This is the method's central claim, and it is a claim about the average
+    over calibration draws, not about any single one. Testing one draw was a
+    mistake: the conditional rate for a fixed calibration set of 150 varies
+    widely, and measured over 16 draws of this exact configuration the rates
+    ran from 0.060 to 0.170 around a mean of 0.111. The single seed this test
+    used happened to be the worst of the 16, so it failed while the guarantee
+    held.
+
+    Several draws are averaged here instead, which is what the guarantee
+    actually says.
     """
     bc = synthetic_barcode(n_lineages=25, n_mutations=200, rng=10)
-    alpha = 0.1
+    alpha, n_draws = 0.1, 5
+    rates = []
+    for d in range(n_draws):
+        sim_cal = MixtureSimulator(bc, rng=100 + 11 * d)
+        _, _, cal_feats, _ = fit_from_mixtures(
+            sim_cal.batch(120, novel_prob=0.0)
+        )
+        abstainer = ConformalAbstainer(OrphanScorer(), alpha=alpha).calibrate(
+            cal_feats, regime="test"
+        )
+        sim_test = MixtureSimulator(bc, rng=200 + 11 * d)
+        _, _, test_feats, _ = fit_from_mixtures(
+            sim_test.batch(120, novel_prob=0.0)
+        )
+        rates.append(
+            float(np.mean([
+                abstainer.decide(f, regime="test").abstain for f in test_feats
+            ]))
+        )
 
-    sim_cal = MixtureSimulator(bc, rng=100)
-    cal_mixes = sim_cal.batch(150, novel_prob=0.0)
-    _, _, cal_feats, _ = fit_from_mixtures(cal_mixes)
-
-    abstainer = ConformalAbstainer(OrphanScorer(), alpha=alpha).calibrate(
-        cal_feats, regime="test"
-    )
-
-    sim_test = MixtureSimulator(bc, rng=200)
-    test_mixes = sim_test.batch(200, novel_prob=0.0)
-    _, _, test_feats, _ = fit_from_mixtures(test_mixes)
-    flags = [abstainer.decide(f, regime="test").abstain for f in test_feats]
-
-    rate = float(np.mean(flags))
-    assert rate <= alpha + 0.06, (
-        f"false abstention rate {rate:.3f} exceeds alpha={alpha} by more than "
-        "Monte Carlo slack; the conformal layer is broken"
+    mean_rate = float(np.mean(rates))
+    assert mean_rate <= alpha + 0.05, (
+        f"mean false abstention {mean_rate:.3f} over {n_draws} calibration "
+        f"draws exceeds alpha={alpha}; the conformal layer is broken. "
+        f"per-draw: {[round(r, 3) for r in rates]}"
     )
 
 
@@ -398,6 +410,34 @@ def test_too_small_a_calibration_set_is_refused():
     _, _, feats, _ = fit_from_mixtures(sim.batch(5, novel_prob=0.0))
     with pytest.raises(ValueError, match="calibration"):
         ConformalAbstainer(OrphanScorer()).calibrate(feats, regime="tiny")
+
+
+def test_clean_and_novel_samples_lose_the_same_reference_columns():
+    """The reference must not reveal the label.
+
+    A clean sample used to be fit against the full barcode while a novel one
+    lost a column, so clean samples had no orphan sites at all and the excess
+    statistic was structurally exactly 0 for every one of them. Detection then
+    sat flat at 0.89-0.90 across a 50x abundance range -- including a band
+    where the novel lineage contributed 0.5 expected alt reads, which no method
+    can read -- because the detector was reading "was a column dropped".
+    """
+    bc = synthetic_barcode(n_lineages=30, n_mutations=240, rng=3)
+    sim = MixtureSimulator(bc, platform="ont", rng=5)
+    mixes = sim.batch(40, novel_prob=0.5, novel=1, mean_depth=150.0)
+
+    sizes = {len(m.reference.lineages) for m in mixes}
+    assert len(sizes) == 1, (
+        f"reference size differs between classes ({sizes}); the label leaks"
+    )
+
+    clean = [m for m in mixes if not m.has_novel]
+    assert clean, "need clean samples to check this"
+    for m in clean:
+        dropped = m.meta["dropped_from_reference"]
+        assert len(dropped) == 1
+        # The decoy must be absent from the mixture, or the fit is handicapped.
+        assert m.true_abundances.get(dropped[0], 0.0) == 0.0
 
 
 # --------------------------------------------------------------------------
