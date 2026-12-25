@@ -40,12 +40,11 @@ jobs:
           for f in site/index.html site/js/app.js site/js/charts.js \
                    site/css/style.css site/data/barcode.json site/data/results.json; do
             test -s "$f" || { echo "missing or empty: $f"; exit 1; }
+            echo "ok: $f"
           done
-          python3 -c 'import json,sys
-for p in ("site/data/barcode.json","site/data/results.json"):
-    with open(p, encoding="utf-8") as fh:
-        json.load(fh)
-    print(f"{p}: parses")'
+          for f in site/data/barcode.json site/data/results.json; do
+            python3 -c "import json,sys; json.load(open(sys.argv[1], encoding='utf-8')); print('parses: ' + sys.argv[1])" "$f"
+          done
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
