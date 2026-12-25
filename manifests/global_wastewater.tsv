@@ -1,0 +1,31 @@
+# Global SARS-CoV-2 wastewater BioProjects, and the ground-truth sets.
+#
+# Run counts from the ENA portal API, 2026-12-24/25. Counts marked
+# "NCBI-only (upper bound)" were never confirmed against ENA and must be
+# treated as upper bounds, not counts: where both archives were queried, NCBI
+# was inflated by up to 8x and in one case wrongly reported zero.
+#
+# role: ground_truth | primary | platform_shift | holdout | reference_only
+#
+accession	runs	role	date_from	date_to	notes
+PRJNA1031245	252	ground_truth	not recorded	not recorded	"A gold standard dataset for lineage abundance estimation from wastewater". ONT amplicon runs of SYNTHETIC MIXTURES OF KNOWN COMPOSITION spiked into a real wastewater matrix. This is the single most valuable accession in the project: it is real reads with real ground truth, which removes the "validated only on my own simulator" objection.
+PRJNA839090	22969	primary	not recorded	not recorded	CDC / Biobot. The largest VERIFIED wastewater project (48.1 Tbases); ENA and NCBI agree on the count. TRAP: registered as WGS, not AMPLICON. Deconvolution assumes tiled amplicon coverage, so do not silently pool with amplicon data. Some runs have collection_date = "missing".
+PRJNA757291	3015	platform_shift	2020-12	2025-02	GenomeTrakr / FDA. NCBI reported 0 for this project; ENA returns 3015. The ONLY wastewater project found containing PacBio SMRT reads (62) alongside Illumina (2689) and ONT (264). Three platforms inside one programme is a cleaner platform-shift experiment than comparing across projects.
+PRJEB88516	3751	holdout	not recorded	2025-12-15	Dutch RIVM. The most recent collection date found anywhere in this survey, and the only set covering lineages designated after most published pipelines were frozen. Strongest candidate for a true novel-lineage test. NCBI said 18114; ENA returns 3751.
+PRJEB44932	3183	primary	2020-08	2024-09	Switzerland (ETH / V-pipe). 8.57 Tbases. Registered as WGA. CONFLICT: NCBI counts 8621, ENA 3183 - reconcile before sizing a download. Pairs with ~150,579 public Swiss clinical sequences, which is why this is the fallback for the clinical-validation arm.
+PRJEB48985	5814	primary	not recorded	not recorded	Austria (VaQuERo). NCBI said 8570. DATA QUALITY: 3126 of 5814 runs have a BLANK country field - over half geographically unlabelled. Also contains 24 Liechtenstein runs.
+PRJNA729801	640	reference_only	not recorded	not recorded	Rothman et al., 1.7 Tbases. TRAP: mixes Targeted-Capture, RNA-Seq and AMPLICON library strategies.
+PRJNA896605	3202	reference_only	not recorded	not recorded	New York State. NCBI said 26535; ENA returns 3202, so this is NOT the largest project as first thought. All Ion Torrent, only 0.034 Tbases - very shallow per run.
+PRJNA907019	unknown	reference_only	CORRUPT	CORRUPT	CDC NWSS Washington. DO NOT USE WITHOUT CLEANING. Minimum collection_date is "2014-08-01", six years pre-pandemic, and the maximum is the literal string "not provided". A bogus 2014 date in a training fold would leak a 2023 sample into the past.
+PRJNA977723	49	reference_only	2020-12-02	2021-06-23	San Diego SASEA. 0.003 Tbases. Definitively too small to be the Freyja paper's main corpus; that accession remains unidentified.
+PRJNA1033091	0	reference_only	na	na	PLACEHOLDER - NOT VERIFIED. Do not use. Recorded only so the gap is visible.
+#
+# NCBI-only counts, upper bounds, never confirmed against ENA:
+#   Liverpool (UK)   23536
+#   Colorado         19909
+#   Verily           16186
+#   Denmark           5348
+#   Quebec            3197
+#   HHS / Biobot      3188
+#
+# Returned zero at BOTH archives: PRJNA1476757 (CDPH California), PRJEB87405 (EBI).

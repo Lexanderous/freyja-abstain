@@ -1,0 +1,16 @@
+# Indian SARS-CoV-2 wastewater sequencing BioProjects.
+#
+# Run counts were pulled from the ENA portal API on 2026-12-24/25, not from
+# paper text. Where NCBI and ENA disagree, ENA is recorded here and the
+# disagreement is noted; see manifests/README.md for why that matters.
+#
+# priority: 1 = fetch first, 2 = main corpus, 3 = opportunistic, 4 = smoke test
+#
+accession	runs	platforms	date_from	date_to	sites	priority	notes
+PRJNA1110039	556	ONT MinION (497); Illumina MiSeq (59)	2022-06-06	2023-05-23	Maharashtra open drains; identity only in opaque sample_title codes	1	Primer scheme ARTIC V5.3.2 per the Heliyon paper, NOT in SRA metadata (DESIGN_DESCRIPTION is literally "NA"). CONFLICT: paper says NextSeq 550, archive says MiSeq. 47.2 Gbases / ~41.5 GB FASTQ. No missing dates. location field empty; site-held-out CV needs the paper's S Table 5. 100% AMPLICON/METAGENOMIC.
+PRJNA1260696	946	three platforms (not itemised this pass)	2021-12	2024-04	18 NAMED sites across Mumbai, Chennai, Delhi, Kolkata	1	CSIR-CCMB. The only Indian project found with named sites, so the only one supporting honest site-held-out cross-validation. Longest span.
+PRJNA931732	1068	three platforms (not itemised this pass)	2021-11	2023-05	Pune	2	Largest single Indian project. Likely home of the "Pune 442-sample STP study" but 1068 runs != 442 samples, so the mapping is UNCONFIRMED.
+PRJNA916712	303	Illumina HiSeq 2500	2022-01	2022-06	Bengaluru	2	Tata Institute for Genetics and Society. This is the previously missing Bengaluru 28-STP accession. CAVEAT: the paper covers Aug 2021 to Jun 2022 but SRA dates start 2022-01, so the 2021 portion appears absent from the archive.
+PRJNA1116703	534	ONT	2023-12	2024-04	not recorded this pass	2	Recent window. Useful for lineages designated late.
+PRJNA1474402	71	not recorded this pass	not recorded	not recorded	Nagpur (INSACOG)	1	FIRST PUBLIC 2026-06-14. A genuinely unseen holdout: it postdates every published pipeline. Keep it sealed until the method is frozen.
+PRJNA728440	6	ONT MinION	2021-03	2021-03	Pune (inconsistent free-text geography)	4	Registered as WGS/VIRAL RNA, not AMPLICON. One date missing. Smoke test only; do not pool with amplicon data.

@@ -12,12 +12,21 @@ Quick start
 >>> report["novel_auroc"] > 0.5
 True
 
-Nothing in this package reads a real barcode or real reads yet: the loaders in
-``wwabstain.io`` are stubs that document the exact file formats they need,
-because those formats must be confirmed against the real tools before being
-relied upon. Everything else — the solver, the simulator, the residual
-features, the conformal layer and the metrics — runs today on synthetic data
-and is what the research contribution actually rests on.
+``wwabstain.io`` reads the real file formats: UShER barcodes in both the CSV
+and feather layouts, iVar variant tables, Freyja depth files and ``freyja
+demix`` output. The barcode and demix formats were read from Freyja's source;
+the iVar and depth column names were not independently confirmed, so those
+loaders validate what they find and raise with the real header rather than
+mis-indexing a column.
+
+No results in this repository come from real reads yet. Every number reported
+so far — the AUROC, the limit-of-detection curve, the measured conformal
+false-abstention rate — is from the simulator in ``wwabstain.simulate``. That
+distinction is load-bearing and should survive into any write-up: a method
+validated only against its own generative assumptions has not been validated.
+``manifests/`` lists the accessions that would change this, including
+PRJNA1031245, which is real reads of synthetic mixtures of known composition
+and is therefore the one set that can refute the simulator.
 """
 
 from .barcode import Barcode, align_sample_to_barcode, depth_weights
@@ -47,6 +56,16 @@ from .excess import (
     estimate_error_rate,
     excess_sites_detail,
     excess_statistics,
+)
+from .io import (
+    read_barcode,
+    read_barcode_csv,
+    read_barcode_feather,
+    read_depth_file,
+    read_freyja_demix,
+    read_ivar_variants,
+    validate_mutation_labels,
+    write_report_json,
 )
 from .ood import (
     AbstentionDecision,
@@ -116,9 +135,17 @@ __all__ = [
     "lead_time_days",
     "residual_features",
     "risk_coverage",
+    "read_barcode",
+    "read_barcode_csv",
+    "read_barcode_feather",
+    "read_depth_file",
+    "read_freyja_demix",
+    "read_ivar_variants",
     "rrmse",
     "selective_summary",
     "synthetic_barcode",
     "top_unexplained_mutations",
     "train_abstainer",
+    "validate_mutation_labels",
+    "write_report_json",
 ]
